@@ -1,0 +1,394 @@
+# This file is part of FFmpeg.
+#
+# FFmpeg is free software; you can redistribute it and/or
+# modify it under the terms of the GNU Lesser General Public
+# License as published by the Free Software Foundation; either
+# version 2.1 of the License, or (at your option) any later version.
+#
+# FFmpeg is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+# Lesser General Public License for more details.
+#
+# You should have received a copy of the GNU Lesser General Public
+# License along with FFmpeg; if not, write to the Free Software
+# Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
+
+# Defines the targets of a library from its upstream Makefile.
+
+include_guard(GLOBAL)
+
+include(FFmpegMakefile)
+
+# Applies the flags that are common to all of FFmpeg.
+function(ffmpeg_target_defaults TARGET)
+    set(c "$<COMPILE_LANGUAGE:C,OBJC>")
+    set(not_nasm "$<NOT:$<COMPILE_LANGUAGE:ASM_NASM>>")
+    set(nasm "$<COMPILE_LANGUAGE:ASM_NASM>")
+
+    set_target_properties(${TARGET} PROPERTIES
+        C_STANDARD 17
+        C_STANDARD_REQUIRED ON
+        C_EXTENSIONS OFF
+    )
+    target_include_directories(${TARGET} PRIVATE
+        "${FFMPEG_BINARY_DIR}"
+        "${FFMPEG_SOURCE_DIR}"
+        ${FFMPEG_INCLUDE_DIRECTORIES}
+    )
+    foreach(definition IN LISTS FFMPEG_DEFINITIONS)
+        target_compile_definitions(${TARGET} PRIVATE "$<${not_nasm}:${definition}>")
+    endforeach()
+    target_compile_definitions(${TARGET} PRIVATE "$<${c}:HAVE_AV_CONFIG_H>")
+    foreach(flag IN LISTS FFMPEG_C_FLAGS FFMPEG_WARNING_FLAGS)
+        target_compile_options(${TARGET} PRIVATE "$<${c}:${flag}>")
+    endforeach()
+
+    if(FFMPEG_ARCH STREQUAL "x86")
+        if(FFMPEG_EXTERN_PREFIX)
+            target_compile_definitions(${TARGET} PRIVATE "$<${nasm}:PREFIX>")
+        endif()
+        target_compile_options(${TARGET} PRIVATE "$<${nasm}:-P${FFMPEG_BINARY_DIR}/config.asm>")
+    endif()
+
+    ffmpeg_enabled(pic pic)
+    if(pic)
+        set_target_properties(${TARGET} PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    endif()
+    add_dependencies(${TARGET} ffmpeg-version)
+endfunction()
+
+# Finds the source files belonging to a list of object files.
+function(_ffmpeg_objects_to_sources OUT DIR)
+    set(result "")
+    foreach(object IN LISTS ARGN)
+        string(REGEX REPLACE "\\.o$" "" base "${DIR}/${object}")
+        set(found FALSE)
+        foreach(extension IN ITEMS c asm S m cpp rc)
+            if(EXISTS "${base}.${extension}")
+                list(APPEND result "${base}.${extension}")
+                set(found TRUE)
+                if(extension STREQUAL "asm")
+                    set_source_files_properties("${base}.asm" PROPERTIES
+                        OBJECT_DEPENDS "${FFMPEG_BINARY_DIR}/config.asm"
+                    )
+                elseif(extension STREQUAL "rc")
+                    enable_language(RC)
+                endif()
+                break()
+            endif()
+        endforeach()
+        if(NOT found)
+            message(FATAL_ERROR "There is no source file for '${object}' in '${DIR}'.")
+        endif()
+    endforeach()
+    set(${OUT} "${result}" PARENT_SCOPE)
+endfunction()
+
+# Reads the version of a library from its headers.
+function(_ffmpeg_read_version OUT NAME)
+    string(TOUPPER "LIB${NAME}_VERSION" macro)
+    foreach(file IN ITEMS version_major.h version.h)
+        set(path "${FFMPEG_SOURCE_DIR}/lib${NAME}/${file}")
+        if(EXISTS "${path}")
+            set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${path}")
+            file(STRINGS "${path}" lines REGEX "^#define +${macro}_(MAJOR|MINOR|MICRO) +[0-9]+")
+            foreach(line IN LISTS lines)
+                string(REGEX MATCH "_(MAJOR|MINOR|MICRO) +([0-9]+)" _ "${line}")
+                set(${CMAKE_MATCH_1} "${CMAKE_MATCH_2}")
+            endforeach()
+        endif()
+    endforeach()
+    set(${OUT}_MAJOR "${MAJOR}" PARENT_SCOPE)
+    set(${OUT} "${MAJOR}.${MINOR}.${MICRO}" PARENT_SCOPE)
+endfunction()
+
+# Limits the exports of a shared library to its public symbols.
+function(_ffmpeg_export_symbols TARGET NAME MAJOR)
+    set(source "${FFMPEG_SOURCE_DIR}/lib${NAME}/lib${NAME}.v")
+    set(script "${CMAKE_CURRENT_BINARY_DIR}/lib${NAME}.ver")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${source}")
+    file(READ "${source}" content)
+    string(REPLACE "MAJOR" "${MAJOR}" content "${content}")
+    _ffmpeg_write_if_different("${script}" "${content}")
+
+    if(WIN32)
+        set(def "${CMAKE_CURRENT_BINARY_DIR}/${NAME}-${MAJOR}.def")
+        set(objects "${CMAKE_CURRENT_BINARY_DIR}/${NAME}-$<CONFIG>.objs")
+        # Response files treat backslashes as escapes.
+        file(GENERATE OUTPUT "${objects}" CONTENT "\"$<JOIN:$<TARGET_OBJECTS:${NAME}-objects>,\"\n\">\"\n")
+
+        if(CMAKE_NM)
+            set(tool "-DNM=${CMAKE_NM}")
+        else()
+            get_filename_component(directory "${CMAKE_LINKER}" DIRECTORY)
+            find_program(FFMPEG_DUMPBIN NAMES dumpbin HINTS "${directory}")
+            mark_as_advanced(FFMPEG_DUMPBIN)
+            if(NOT FFMPEG_DUMPBIN)
+                message(FATAL_ERROR "Neither nm nor dumpbin were found, one of them is required to build shared libraries.")
+            endif()
+            set(tool "-DDUMPBIN=${FFMPEG_DUMPBIN}")
+        endif()
+
+        add_custom_command(
+            OUTPUT "${def}"
+            COMMAND "${CMAKE_COMMAND}"
+                "-DVERSION_SCRIPT=${script}" "-DOBJECTS=${objects}" "-DOUTPUT=${def}" "${tool}"
+                -P "${FFMPEG_SOURCE_DIR}/cmake/scripts/GenerateDef.cmake"
+            DEPENDS
+                "${script}" "${FFMPEG_SOURCE_DIR}/cmake/scripts/GenerateDef.cmake"
+                ${NAME}-objects "$<TARGET_OBJECTS:${NAME}-objects>"
+            COMMENT "Generating ${NAME}-${MAJOR}.def"
+            VERBATIM
+        )
+        target_sources(${TARGET} PRIVATE "${def}")
+    elseif(APPLE)
+        if(NOT content MATCHES "global:([^:]*)local:")
+            message(FATAL_ERROR "${source}: No global symbols found.")
+        endif()
+        string(REGEX MATCHALL "[A-Za-z0-9_*]+" symbols "${CMAKE_MATCH_1}")
+        list(TRANSFORM symbols PREPEND "_")
+        list(JOIN symbols "\n" symbols)
+        set(script "${CMAKE_CURRENT_BINARY_DIR}/lib${NAME}.symbols")
+        _ffmpeg_write_if_different("${script}" "${symbols}\n")
+        target_link_options(${TARGET} PRIVATE "LINKER:-exported_symbols_list,${script}")
+    else()
+        target_link_options(${TARGET} PRIVATE "LINKER:--version-script,${script}")
+    endif()
+    set_property(TARGET ${TARGET} APPEND PROPERTY LINK_DEPENDS "${script}")
+endfunction()
+
+function(_ffmpeg_library_usage TARGET)
+    target_include_directories(${TARGET} INTERFACE
+        "$<BUILD_INTERFACE:${FFMPEG_BINARY_DIR}>"
+        "$<BUILD_INTERFACE:${FFMPEG_SOURCE_DIR}>"
+        "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>"
+    )
+    install(TARGETS ${TARGET} EXPORT FFmpegTargets
+        RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
+        LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+        ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+    )
+endfunction()
+
+# Writes the pkg-config file, see ffbuild/pkgconfig_generate.sh.
+function(_ffmpeg_write_pkgconfig NAME DESCRIPTION VERSION)
+    set(libs "")
+    foreach(library IN LISTS ARGN)
+        if(library STREQUAL "Threads::Threads")
+            string(APPEND libs " ${CMAKE_THREAD_LIBS_INIT}")
+            if(NOT CMAKE_THREAD_LIBS_INIT)
+                string(APPEND libs " -pthread")
+            endif()
+        elseif((library MATCHES "^-") OR (IS_ABSOLUTE "${library}"))
+            string(APPEND libs " ${library}")
+        else()
+            string(APPEND libs " -l${library}")
+        endif()
+    endforeach()
+    ffmpeg_enabled(shared shared)
+    if(shared)
+        set(public "")
+        set(private "${libs}")
+    else()
+        set(public "${libs}")
+        set(private "")
+    endif()
+
+    # Relative to the file itself, as the prefix can be changed on install.
+    foreach(kind IN ITEMS LIBDIR INCLUDEDIR)
+        if(IS_ABSOLUTE "${CMAKE_INSTALL_${kind}}")
+            set(${kind} "${CMAKE_INSTALL_${kind}}")
+        else()
+            set(${kind} "\${prefix}/${CMAKE_INSTALL_${kind}}")
+        endif()
+    endforeach()
+    if(IS_ABSOLUTE "${CMAKE_INSTALL_LIBDIR}")
+        set(prefix "${CMAKE_INSTALL_PREFIX}")
+    else()
+        file(RELATIVE_PATH prefix "/${CMAKE_INSTALL_LIBDIR}/pkgconfig" "/")
+        string(REGEX REPLACE "/$" "" prefix "\${pcfiledir}/${prefix}")
+    endif()
+
+    file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/lib${NAME}.pc" CONTENT
+"prefix=${prefix}
+exec_prefix=\${prefix}
+libdir=${LIBDIR}
+includedir=${INCLUDEDIR}
+
+Name: lib${NAME}
+Description: ${DESCRIPTION}
+Version: ${VERSION}
+Requires:
+Requires.private:
+Conflicts:
+Libs: -L\${libdir} -l${NAME}${public}
+Libs.private:${private}
+Cflags: -I\${includedir}
+" @ONLY)
+    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/lib${NAME}.pc" DESTINATION "${CMAKE_INSTALL_LIBDIR}/pkgconfig")
+endfunction()
+
+# Adds the tests from tests/fate/lib<name>.mak that are supported.
+function(_ffmpeg_add_fate NAME)
+    set(path "${FFMPEG_SOURCE_DIR}/tests/fate/lib${NAME}.mak")
+    if(NOT EXISTS "${path}")
+        return()
+    endif()
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${path}")
+    file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/fate")
+
+    file(STRINGS "${path}" lines REGEX "^fate-[^:]+: +(CMD|CMP) = ")
+    set(tests "")
+    foreach(line IN LISTS lines)
+        string(REGEX MATCH "^(fate-[^:]+): +(CMD|CMP) = (.*)$" _ "${line}")
+        list(APPEND tests "${CMAKE_MATCH_1}")
+        set(${CMAKE_MATCH_2}_${CMAKE_MATCH_1} "${CMAKE_MATCH_3}")
+    endforeach()
+    list(REMOVE_DUPLICATES tests)
+
+    foreach(test IN LISTS tests)
+        if(NOT "${CMD_${test}}" MATCHES "^run(echo)? lib${NAME}/tests/([A-Za-z0-9_]+)\\$\\(EXESUF\\) *(.*)$")
+            message(WARNING "The command of ${test} is not supported: ${CMD_${test}}")
+            continue()
+        endif()
+        set(target "${NAME}-test-${CMAKE_MATCH_2}")
+        set(arguments "${CMAKE_MATCH_3}")
+        if(NOT TARGET ${target})
+            # Depends on something that is disabled.
+            continue()
+        endif()
+        string(REPLACE "$(SRC_PATH)" "${FFMPEG_SOURCE_DIR}" arguments "${arguments}")
+        # Optional parameters for the CPU flags and threads.
+        string(REGEX REPLACE "\\$\\([A-Z]+:[^)]*\\)" "" arguments "${arguments}")
+        separate_arguments(arguments UNIX_COMMAND "${arguments}")
+
+        string(REGEX REPLACE "^fate-" "" name "${test}")
+        set(reference "")
+        if("${CMP_${test}}" STREQUAL "")
+            set(reference "-DREFERENCE=${FFMPEG_SOURCE_DIR}/tests/ref/fate/${name}")
+        elseif(NOT "${CMP_${test}}" STREQUAL "null")
+            message(WARNING "The comparison of ${test} is not supported: ${CMP_${test}}")
+            continue()
+        endif()
+
+        add_test(NAME ${test}
+            COMMAND "${CMAKE_COMMAND}"
+                "-DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/fate/${name}" ${reference}
+                -P "${FFMPEG_SOURCE_DIR}/cmake/scripts/RunFate.cmake"
+                -- ${CMAKE_CROSSCOMPILING_EMULATOR} "$<TARGET_FILE:${target}>" ${arguments}
+        )
+        set_tests_properties(${test} PROPERTIES LABELS "fate;lib${NAME}")
+    endforeach()
+endfunction()
+
+# ffmpeg_add_library(<name>)
+# Creates the targets <name>-static and/or <name>-shared, and FFmpeg::<name> as
+# an alias for the preferred one of these. Shared libraries take precedence.
+function(ffmpeg_add_library NAME)
+    set(dir "${FFMPEG_SOURCE_DIR}/lib${NAME}")
+
+    ffmpeg_read_makefile(MK "${dir}/Makefile")
+    if(EXISTS "${dir}/${FFMPEG_ARCH}/Makefile")
+        ffmpeg_read_makefile(MK "${dir}/${FFMPEG_ARCH}/Makefile")
+    endif()
+    ffmpeg_read_makefile(MK "${FFMPEG_SOURCE_DIR}/ffbuild/arch.mak")
+
+    ffmpeg_make_list(MK objects OBJS)
+    ffmpeg_make_list(MK static_objects STLIBOBJS)
+    ffmpeg_make_list(MK shared_objects SHLIBOBJS)
+    ffmpeg_make_list(MK headers HEADERS)
+    ffmpeg_make_list(MK tests TESTPROGS)
+    _ffmpeg_objects_to_sources(sources "${dir}" ${objects})
+    _ffmpeg_objects_to_sources(static_sources "${dir}" ${static_objects})
+    _ffmpeg_read_version(version ${NAME})
+    ffmpeg_get_extralibs(libraries ${NAME})
+
+    ffmpeg_enabled(shared shared)
+    ffmpeg_enabled(static static)
+    if(NOT (shared OR static))
+        message(FATAL_ERROR "Both static and shared libraries are disabled.")
+    endif()
+
+    # Both kinds of libraries share the same object files, just as upstream.
+    add_library(${NAME}-objects OBJECT ${sources})
+    ffmpeg_target_defaults(${NAME}-objects)
+    # Some of the assembly includes files relative to itself.
+    if(FFMPEG_ARCH STREQUAL "x86")
+        target_include_directories(${NAME}-objects PRIVATE "${dir}/x86")
+    endif()
+
+    # Test programs use internal functions, and need the static library.
+    if(static OR FFMPEG_TESTS)
+        add_library(${NAME}-static STATIC "$<TARGET_OBJECTS:${NAME}-objects>" ${static_sources})
+        ffmpeg_target_defaults(${NAME}-static)
+        if(FFMPEG_ARCH STREQUAL "x86")
+            target_include_directories(${NAME}-static PRIVATE "${dir}/x86")
+        endif()
+        target_link_libraries(${NAME}-static INTERFACE ${libraries})
+        set_target_properties(${NAME}-static PROPERTIES OUTPUT_NAME "${NAME}" LINKER_LANGUAGE C)
+        if(WIN32 AND shared AND NOT MINGW)
+            # Would have the same name as the import library.
+            set_target_properties(${NAME}-static PROPERTIES OUTPUT_NAME "${NAME}-static")
+        endif()
+        if(static)
+            _ffmpeg_library_usage(${NAME}-static)
+            add_library(FFmpeg::${NAME}-static ALIAS ${NAME}-static)
+        endif()
+    endif()
+
+    if(shared)
+        _ffmpeg_objects_to_sources(shared_sources "${dir}" ${shared_objects})
+        add_library(${NAME}-shared SHARED "$<TARGET_OBJECTS:${NAME}-objects>" ${shared_sources})
+        ffmpeg_target_defaults(${NAME}-shared)
+        target_link_libraries(${NAME}-shared PRIVATE ${libraries})
+        set_target_properties(${NAME}-shared PROPERTIES OUTPUT_NAME "${NAME}" LINKER_LANGUAGE C)
+        if(WIN32)
+            set_target_properties(${NAME}-shared PROPERTIES RUNTIME_OUTPUT_NAME "${NAME}-${version_MAJOR}" PREFIX "")
+        else()
+            set_target_properties(${NAME}-shared PROPERTIES VERSION "${version}" SOVERSION "${version_MAJOR}")
+            if(APPLE)
+                set_target_properties(${NAME}-shared PROPERTIES
+                    MACHO_CURRENT_VERSION "${version}"
+                    MACHO_COMPATIBILITY_VERSION "${version_MAJOR}"
+                )
+            else()
+                target_link_options(${NAME}-shared PRIVATE
+                    "LINKER:-Bsymbolic" "LINKER:--as-needed" "LINKER:-z,noexecstack"
+                )
+            endif()
+        endif()
+        _ffmpeg_export_symbols(${NAME}-shared ${NAME} ${version_MAJOR})
+        _ffmpeg_library_usage(${NAME}-shared)
+        add_library(FFmpeg::${NAME}-shared ALIAS ${NAME}-shared)
+        add_library(FFmpeg::${NAME} ALIAS ${NAME}-shared)
+    else()
+        add_library(FFmpeg::${NAME} ALIAS ${NAME}-static)
+    endif()
+
+    foreach(header IN LISTS headers)
+        install(FILES "${dir}/${header}" DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/lib${NAME}")
+    endforeach()
+    if(NAME STREQUAL "avutil")
+        install(FILES
+            "${FFMPEG_BINARY_DIR}/libavutil/avconfig.h"
+            "${FFMPEG_BINARY_DIR}/libavutil/ffversion.h"
+            DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/libavutil"
+        )
+    endif()
+    _ffmpeg_write_pkgconfig(${NAME} "${MK_DESC}" "${version}" ${libraries})
+
+    if(FFMPEG_TESTS)
+        foreach(test IN LISTS tests)
+            set(target "${NAME}-test-${test}")
+            add_executable(${target} "${dir}/tests/${test}.c")
+            ffmpeg_target_defaults(${target})
+            target_link_libraries(${target} PRIVATE ${NAME}-static)
+            set_target_properties(${target} PROPERTIES
+                OUTPUT_NAME "${test}"
+                RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/tests"
+            )
+        endforeach()
+        _ffmpeg_add_fate(${NAME})
+    endif()
+endfunction()

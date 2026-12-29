@@ -1,0 +1,29 @@
+# Usage: find_package(FFmpeg COMPONENTS avutil)
+#        target_link_libraries(... FFmpeg::avutil)
+#
+# FFmpeg::<name> refers to the shared library if there is one. Set
+# FFmpeg_USE_STATIC_LIBS to prefer the static library instead.
+@PACKAGE_INIT@
+
+if("@FFMPEG_PACKAGE_THREADS@")
+    include(CMakeFindDependencyMacro)
+    set(THREADS_PREFER_PTHREAD_FLAG ON)
+    find_dependency(Threads)
+endif()
+
+include("${CMAKE_CURRENT_LIST_DIR}/FFmpegTargets.cmake")
+
+foreach(_ffmpeg_library IN ITEMS @FFMPEG_PACKAGE_LIBRARIES@)
+    set(FFmpeg_${_ffmpeg_library}_FOUND TRUE)
+    if(NOT TARGET FFmpeg::${_ffmpeg_library})
+        add_library(FFmpeg::${_ffmpeg_library} INTERFACE IMPORTED)
+        if((TARGET FFmpeg::${_ffmpeg_library}-static) AND (FFmpeg_USE_STATIC_LIBS OR NOT TARGET FFmpeg::${_ffmpeg_library}-shared))
+            target_link_libraries(FFmpeg::${_ffmpeg_library} INTERFACE FFmpeg::${_ffmpeg_library}-static)
+        else()
+            target_link_libraries(FFmpeg::${_ffmpeg_library} INTERFACE FFmpeg::${_ffmpeg_library}-shared)
+        endif()
+    endif()
+endforeach()
+unset(_ffmpeg_library)
+
+check_required_components(FFmpeg)
