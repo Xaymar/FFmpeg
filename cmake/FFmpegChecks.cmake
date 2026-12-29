@@ -56,12 +56,18 @@ function(ffmpeg_try OUT KIND SOURCE)
             set(libraries LINK_LIBRARIES ${ARG_LIBRARIES})
         endif()
 
+        set(sources "${file}")
         set(standard "")
         if(ARG_EXT STREQUAL "c")
             set(standard C_STANDARD 17 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+        else()
+            # Without any C code CMake uses its own, wrong rules to compile and
+            # archive assembly with clang-cl.
+            file(WRITE "${dir}/empty.c" "int ffmpeg_empty;\n")
+            list(APPEND sources "${dir}/empty.c")
         endif()
 
-        try_compile(FFMPEG_TRY_${hash} "${dir}/${hash}" "${file}"
+        try_compile(FFMPEG_TRY_${hash} "${dir}/${hash}" SOURCES ${sources}
             COMPILE_DEFINITIONS ${definitions} ${ARG_OPTIONS}
             ${libraries}
             OUTPUT_VARIABLE output
