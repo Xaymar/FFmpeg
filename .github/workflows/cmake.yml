@@ -1,0 +1,102 @@
+name: CMake
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/cmake.yml"
+      - "**/CMakeLists.txt"
+      - "cmake/**"
+      - "configure"
+      - "libavutil/**"
+  workflow_dispatch:
+
+concurrency:
+  group: cmake-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    # LLVM is what has to work, the native compilers are optional.
+    continue-on-error: ${{ matrix.optional || false }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "Linux x86-64, Clang", os: ubuntu-24.04, cc: clang }
+          - { name: "Linux arm64, Clang", os: ubuntu-24.04-arm, cc: clang }
+          - { name: "Linux x86-64, GCC", os: ubuntu-24.04, cc: gcc, optional: true }
+          - { name: "Linux arm64, GCC", os: ubuntu-24.04-arm, cc: gcc, optional: true }
+          - { name: "macOS arm64, AppleClang", os: macos-15, cc: clang }
+          - { name: "macOS x86-64, AppleClang", os: macos-15-intel, cc: clang }
+          - { name: "Windows x86-64, clang-cl", os: windows-2025, cc: clang-cl, msvc: x64 }
+          - { name: "Windows arm64, clang-cl", os: windows-11-arm, cc: clang-cl, msvc: arm64 }
+          - { name: "Windows x86-64, MSVC", os: windows-2025, cc: cl, msvc: x64, optional: true }
+          - { name: "Windows arm64, MSVC", os: windows-11-arm, cc: cl, msvc: arm64, optional: true }
+          - { name: "Windows x86-64, llvm-mingw", os: windows-2025, cc: x86_64-w64-mingw32-clang, mingw: x86_64 }
+          - { name: "Windows arm64, llvm-mingw", os: windows-11-arm, cc: aarch64-w64-mingw32-clang, mingw: aarch64 }
+    env:
+      LLVM_MINGW: "20261215"
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install tools (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang nasm ninja-build
+
+      - name: Install tools (macOS)
+        if: runner.os == 'macOS'
+        run: brew install nasm ninja
+
+      - name: Install tools (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install nasm ninja --no-progress -y
+          "C:\Program Files\NASM" >> $env:GITHUB_PATH
+
+      - name: Install llvm-mingw
+        if: matrix.mingw
+        shell: pwsh
+        run: |
+          $name = "llvm-mingw-$env:LLVM_MINGW-ucrt-${{ matrix.mingw }}"
+          Invoke-WebRequest "https://github.com/mstorsjo/llvm-mingw/releases/download/$env:LLVM_MINGW/$name.zip" -OutFile "$env:RUNNER_TEMP/llvm-mingw.zip"
+          Expand-Archive "$env:RUNNER_TEMP/llvm-mingw.zip" "$env:RUNNER_TEMP"
+          "$env:RUNNER_TEMP\$name\bin" >> $env:GITHUB_PATH
+
+      - name: Set up the MSVC environment
+        if: matrix.msvc
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          $arch = "${{ matrix.msvc }}"
+          $lines = cmd /s /c "`"$vs\VC\Auxiliary\Build\vcvarsall.bat`" $arch >nul && set"
+          if ($LASTEXITCODE -ne 0) { throw "vcvarsall.bat failed" }
+          $vars = @{}
+          foreach ($line in $lines) { $name, $value = $line -split "=", 2; $vars[$name] = $value }
+          foreach ($name in "INCLUDE", "LIB", "LIBPATH") { "$name=$($vars[$name])" >> $env:GITHUB_ENV }
+          # clang-cl is part of the LLVM component of Visual Studio.
+          $llvm = if ($arch -eq "arm64") { "ARM64" } else { "x64" }
+          "PATH=$vs\VC\Tools\Llvm\$llvm\bin;$($vars["PATH"])" >> $env:GITHUB_ENV
+
+      - name: Configure
+        run: cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=${{ matrix.cc }} -DENABLE_SHARED=ON -DENABLE_STATIC=ON -DENABLE_VULKAN=ON --log-level=VERBOSE
+
+      - name: Build
+        run: cmake --build build
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure --parallel 4
+
+      - name: Install
+        run: cmake --install build --prefix install
+
+      - name: Log of the failed checks
+        if: failure()
+        shell: bash
+        run: cat build/CMakeFiles/FFmpegChecks/failed.log || true
