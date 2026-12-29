@@ -1,0 +1,774 @@
+# This file is part of FFmpeg.
+#
+# FFmpeg is free software; you can redistribute it and/or
+# modify it under the terms of the GNU Lesser General Public
+# License as published by the Free Software Foundation; either
+# version 2.1 of the License, or (at your option) any later version.
+#
+# FFmpeg is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+# Lesser General Public License for more details.
+#
+# You should have received a copy of the GNU Lesser General Public
+# License along with FFmpeg; if not, write to the Free Software
+# Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
+
+# Detects everything about the system and toolchain that configure would.
+#
+# The order and the names of the checks follow configure, so that changes to it
+# are easy to carry over. Checks for platforms that are not supported by the
+# CMake build are left out.
+
+include_guard(GLOBAL)
+
+include(FFmpegState)
+include(FFmpegChecks)
+include(FFmpegDependencies)
+
+# Flags for all of FFmpeg, set up by ffmpeg_configure().
+set(FFMPEG_INCLUDE_DIRECTORIES "")
+set(FFMPEG_C_FLAGS "")
+set(FFMPEG_WARNING_FLAGS "")
+
+macro(_ffmpeg_configure_platform)
+    # Architecture
+    set(_ffmpeg_processor "${CMAKE_SYSTEM_PROCESSOR}")
+    if(APPLE AND CMAKE_OSX_ARCHITECTURES)
+        list(LENGTH CMAKE_OSX_ARCHITECTURES _ffmpeg_count)
+        if(_ffmpeg_count GREATER 1)
+            message(FATAL_ERROR "Universal binaries are not supported, build each architecture on its own.")
+        endif()
+        set(_ffmpeg_processor "${CMAKE_OSX_ARCHITECTURES}")
+    elseif(CMAKE_C_COMPILER_ARCHITECTURE_ID)
+        # Only available for compilers that target the MSVC ABI. Reports the
+        # actual target, unlike CMAKE_SYSTEM_PROCESSOR which is the host.
+        set(_ffmpeg_processor "${CMAKE_C_COMPILER_ARCHITECTURE_ID}")
+    endif()
+    string(TOLOWER "${_ffmpeg_processor}" _ffmpeg_processor)
+    if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+        message(FATAL_ERROR "Only 64-bit targets are supported.")
+    elseif(_ffmpeg_processor MATCHES "^(x86_64|amd64|x64)$")
+        set(FFMPEG_ARCH "x86")
+        ffmpeg_enable(x86 x86_64)
+    elseif(_ffmpeg_processor MATCHES "^(aarch64|arm64)$")
+        set(FFMPEG_ARCH "aarch64")
+        ffmpeg_enable(aarch64)
+    else()
+        message(FATAL_ERROR "Unsupported architecture '${_ffmpeg_processor}', only x86-64 and arm64 are supported.")
+    endif()
+
+    # System
+    set(FFMPEG_EXTERN_PREFIX "")
+    if(WIN32)
+        ffmpeg_enable(dos_paths)
+        if(MINGW)
+            set(FFMPEG_TARGET_OS "mingw32")
+        else()
+            set(FFMPEG_TARGET_OS "win32")
+        endif()
+        list(APPEND FFMPEG_DEFINITIONS WIN32_LEAN_AND_MEAN)
+    elseif(APPLE)
+        set(FFMPEG_TARGET_OS "darwin")
+        set(FFMPEG_EXTERN_PREFIX "_")
+    elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        set(FFMPEG_TARGET_OS "linux")
+        ffmpeg_enable(section_data_rel_ro)
+        if(FFMPEG_ARCH STREQUAL "aarch64")
+            ffmpeg_enable_weak(linux_perf)
+        endif()
+    else()
+        message(FATAL_ERROR "Unsupported system '${CMAKE_SYSTEM_NAME}'.")
+    endif()
+
+    # Compiler
+    if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
+        ffmpeg_enable(gcc)
+    elseif(CMAKE_C_COMPILER_ID MATCHES "Clang")
+        ffmpeg_enable(clang)
+    elseif(CMAKE_C_COMPILER_ID STREQUAL "MSVC")
+        ffmpeg_enable(msvc)
+    else()
+        message(FATAL_ERROR "Unsupported compiler '${CMAKE_C_COMPILER_ID}'.")
+    endif()
+endmacro()
+
+# Everything that is enabled by default, unless the user decided otherwise.
+function(_ffmpeg_configure_defaults)
+    ffmpeg_enable_weak(asm autodetect inline_asm x86asm symver)
+    ffmpeg_enable(optimizations)
+
+    ffmpeg_get_list(names ARCH_EXT_LIST)
+    ffmpeg_enable_weak(${names})
+
+    # The libraries that this build already supports.
+    ffmpeg_enable_weak(avutil)
+    ffmpeg_get_list(names LIBRARY_LIST)
+    ffmpeg_get_list(programs PROGRAM_LIST)
+    foreach(name IN LISTS names programs)
+        if(NOT EXISTS "${FFMPEG_SOURCE_DIR}/lib${name}/CMakeLists.txt")
+            _ffmpeg_unsupported("${name}")
+        endif()
+    endforeach()
+
+    ffmpeg_enable_weak(
+        iamf
+        runtime_cpudetect
+        safe_bitstream_reader
+        swscale_alpha
+        unstable
+        valgrind_backtrace
+        faan
+    )
+
+    # Selected by several filters in configure. This is part of the public API
+    # of libavutil, so do not make it depend on which filters are enabled.
+    ffmpeg_enable_weak(pixelutils)
+
+    # The usual CMake option acts as the default for our own.
+    if(BUILD_SHARED_LIBS)
+        ffmpeg_enable_weak(shared)
+        ffmpeg_requested(static static)
+        if(NOT static)
+            ffmpeg_disable(static)
+        endif()
+    else()
+        ffmpeg_enable_weak(static)
+    endif()
+
+    # Static libraries follow the usual CMake variable.
+    ffmpeg_enabled(shared shared)
+    if(shared OR CMAKE_POSITION_INDEPENDENT_CODE)
+        ffmpeg_enable_weak(pic)
+    endif()
+
+    # Hardware acceleration APIs that are part of the system. The checks for
+    # these decide if they are actually available.
+    ffmpeg_enabled(autodetect autodetect)
+    if(autodetect)
+        if(WIN32)
+            ffmpeg_enable_weak(d3d11va d3d12va dxva2)
+        elseif(APPLE)
+            ffmpeg_enable_weak(videotoolbox)
+        endif()
+    endif()
+endfunction()
+
+function(_ffmpeg_unsupported)
+    foreach(name IN LISTS ARGN)
+        ffmpeg_requested(requested "${name}")
+        if(requested)
+            message(FATAL_ERROR "${name} was requested, but is not supported by the CMake build yet.")
+        endif()
+        ffmpeg_disable("${name}")
+    endforeach()
+endfunction()
+
+macro(_ffmpeg_configure_libc)
+    list(APPEND FFMPEG_DEFINITIONS _ISOC11_SOURCE _FILE_OFFSET_BITS=64 _LARGEFILE_SOURCE)
+
+    if(MINGW)
+        ffmpeg_test_condition(_ffmpeg_result crtdefs.h "defined(_UCRT)")
+        if(NOT _ffmpeg_result)
+            ffmpeg_enable(libc_msvcrt)
+            list(APPEND FFMPEG_DEFINITIONS __USE_MINGW_ANSI_STDIO=1)
+        endif()
+        list(APPEND FFMPEG_DEFINITIONS _POSIX_C_SOURCE=200112 _XOPEN_SOURCE=600)
+        list(APPEND FFMPEG_C_FLAGS -U__STRICT_ANSI__)
+    elseif(WIN32)
+        list(APPEND FFMPEG_DEFINITIONS _USE_MATH_DEFINES _CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_WARNINGS)
+    elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        # glibc and musl both hide functions such as localtime_r otherwise.
+        list(APPEND FFMPEG_DEFINITIONS _POSIX_C_SOURCE=200112 _XOPEN_SOURCE=600)
+    endif()
+
+    if(WIN32)
+        ffmpeg_test_condition(_ffmpeg_result windows.h "!defined(_WIN32_WINNT) || _WIN32_WINNT < 0x0601")
+        if(_ffmpeg_result)
+            list(APPEND FFMPEG_DEFINITIONS _WIN32_WINNT=0x0601)
+        endif()
+    endif()
+endmacro()
+
+function(_ffmpeg_configure_x86)
+    ffmpeg_check_builtin(rdtsc intrin.h "__rdtsc()")
+    ffmpeg_check_builtin(mm_empty mmintrin.h "_mm_empty()")
+
+    ffmpeg_check_inline_asm(ebx_available "\"\"::\"b\"(0)")
+    ffmpeg_check_inline_asm(x86_6regs "\"\" :: \"r\"(0), \"r\"(1), \"r\"(2), \"r\"(3), \"g\"(4) : \"%eax\", \"%edx\"")
+    ffmpeg_check_inline_asm(x86_7regs "\"\" :: \"r\"(0), \"r\"(1), \"r\"(2), \"r\"(3), \"g\"(4), \"r\"(5) : \"%eax\", \"%edx\"")
+    ffmpeg_check_inline_asm(xmm_clobbers "\"\":::\"%xmm0\"")
+    ffmpeg_check_inline_asm(inline_asm_direct_symbol_refs "\"movl ${FFMPEG_EXTERN_PREFIX}test(%rip), %eax\"")
+
+    foreach(entry IN ITEMS "ssse3|pabsw %xmm0, %xmm0" "mmxext|pmaxub %mm0, %mm1")
+        string(REPLACE "|" ";" entry "${entry}")
+        list(GET entry 0 name)
+        list(GET entry 1 code)
+        ffmpeg_enabled(enabled ${name})
+        if(enabled)
+            ffmpeg_check_inline_asm(${name}_inline "\"${code}\"")
+        endif()
+    endforeach()
+
+    ffmpeg_enabled(x86asm x86asm)
+    if(x86asm)
+        ffmpeg_check_x86asm(x86asm "movbe ecx, [5]")
+        ffmpeg_enabled(x86asm x86asm)
+        if(NOT x86asm)
+            message(FATAL_ERROR "nasm '${CMAKE_ASM_NASM_COMPILER}' is too old or not working. Update it, or use DISABLE_X86ASM for a build without hand-optimized assembly.")
+        endif()
+        foreach(entry IN ITEMS
+            "avx512|vmovdqa32 [eax]{k1}{z}, zmm0"
+            "avx512icl|vpdpwssds zmm31{k1}{z}, zmm29, zmm28"
+            "avx2|vextracti128 xmm0, ymm0, 0"
+            "avxvnni|{vex} vpdpwssd ymm0, ymm1, ymm2"
+            "xop|vpmacsdd xmm0, xmm1, xmm2, xmm3"
+            "fma4|vfmaddps ymm0, ymm1, ymm2, ymm3"
+            "avx|vpermilpd ymm0, ymm1, 0x72"
+        )
+            string(FIND "${entry}" "|" position)
+            string(SUBSTRING "${entry}" 0 ${position} name)
+            math(EXPR position "${position} + 1")
+            string(SUBSTRING "${entry}" ${position} -1 code)
+            ffmpeg_enabled(enabled ${name})
+            if(enabled)
+                ffmpeg_check_x86asm(${name}_external "${code}")
+            endif()
+        endforeach()
+    endif()
+
+    ffmpeg_check_cc(intrinsics_sse2 emmintrin.h "__m128i test = _mm_setzero_si128()")
+
+    ffmpeg_enabled(avx avx_external)
+    if(avx)
+        ffmpeg_test_condition(result stddef.h "defined(__AVX__) && __AVX__")
+        if(result)
+            ffmpeg_enable(x86_sse2avx)
+        endif()
+    endif()
+endfunction()
+
+# See check_archext_name_insn() in configure.
+function(_ffmpeg_check_archext NAME ARCHEXT INSTRUCTION)
+    ffmpeg_enabled(enabled ${NAME})
+    if(NOT enabled)
+        return()
+    endif()
+
+    string(REPLACE "-" "_" directive "as_archext_${ARCHEXT}_directive")
+    ffmpeg_check_inline_asm(${NAME}_inline "\"${INSTRUCTION} \\n\\t ${ARGN}\"")
+
+    set(arch "")
+    ffmpeg_enabled(enabled as_arch_directive)
+    if(enabled)
+        set(arch ".arch ${FFMPEG_AS_ARCH_LEVEL}")
+    endif()
+
+    set(extension ".arch_extension ${ARCHEXT}")
+    ffmpeg_test_as(result "${arch}\n${extension}")
+    if(result)
+        ffmpeg_enable(${directive})
+    else()
+        set(extension "")
+    endif()
+    ffmpeg_check_as(${NAME} "${arch}\n${extension}\n${INSTRUCTION}\n${ARGN}")
+endfunction()
+
+function(_ffmpeg_configure_aarch64)
+    ffmpeg_test_as(result ".macro m n, y:vararg=0\n\\n: .int \\y\n.endm\nm x")
+    if(NOT result)
+        message(FATAL_ERROR "'${CMAKE_ASM_COMPILER}' does not support GNU assembler syntax. Set CMAKE_ASM_COMPILER to a compiler that does, such as clang, or use DISABLE_ASM for a build without hand-optimized assembly.")
+    endif()
+    ffmpeg_check_as(as_func ".func test\n.endfunc")
+
+    set(level "armv8-a")
+    ffmpeg_check_as(as_arch_directive ".arch ${level}")
+    ffmpeg_enabled(enabled as_arch_directive)
+    if(enabled)
+        foreach(entry IN ITEMS armv8.2-a armv8.4-a armv8.6-a)
+            ffmpeg_test_as(result ".arch ${entry}")
+            if(result)
+                set(level "${entry}")
+            endif()
+        endforeach()
+        ffmpeg_test_as(result ".arch ${level}+fp")
+        if(result)
+            string(APPEND level "+fp")
+        endif()
+    endif()
+    set(FFMPEG_AS_ARCH_LEVEL "${level}")
+    set(FFMPEG_AS_ARCH_LEVEL "${level}" PARENT_SCOPE)
+
+    foreach(entry IN ITEMS "armv8|prfm   pldl1strm, [x0]" "neon|ext   v0.8B, v0.8B, v1.8B, #1")
+        string(FIND "${entry}" "|" position)
+        string(SUBSTRING "${entry}" 0 ${position} name)
+        math(EXPR position "${position} + 1")
+        string(SUBSTRING "${entry}" ${position} -1 code)
+        ffmpeg_enabled(enabled ${name})
+        if(enabled)
+            ffmpeg_check_inline_asm(${name}_inline "\"${code}\"")
+            ffmpeg_check_as(${name}_external "${code}")
+            ffmpeg_enabled(inline ${name}_inline)
+            ffmpeg_enabled(external ${name}_external)
+            if(NOT (inline OR external))
+                ffmpeg_disable(${name})
+            endif()
+        endif()
+    endforeach()
+
+    _ffmpeg_check_archext(arm_aes aes "aese  v0.16b, v1.16b")
+    _ffmpeg_check_archext(arm_crc crc "crc32x w0, w0, x0")
+    _ffmpeg_check_archext(pmull aes "pmull v0.1q, v0.1d, v0.1d")
+    _ffmpeg_check_archext(eor3 sha3 "eor3 v0.16b, v1.16b, v2.16b, v3.16b")
+    _ffmpeg_check_archext(dotprod dotprod "udot v0.4s, v0.16b, v0.16b")
+    _ffmpeg_check_archext(i8mm i8mm "usdot v0.4s, v0.16b, v0.16b")
+    _ffmpeg_check_archext(sve sve "whilelt p0.s, x0, x1")
+    _ffmpeg_check_archext(sve2 sve2 "sqrdmulh z0.s, z0.s, z0.s")
+    _ffmpeg_check_archext(sme sme "smstart" "cntb x0")
+    _ffmpeg_check_archext(sme_i16i64 sme-i16i64 "smstart" "smopa za0.d, p0/m, p0/m, z0.h, z1.h")
+    _ffmpeg_check_archext(sme2 sme2 "smstart" "sdot za.s[w10, 0], {z0.b-z3.b}, {z4.b-z7.b}")
+endfunction()
+
+function(_ffmpeg_configure_functions)
+    ffmpeg_check_builtin(atomics_win32 intrin.h "long v = 0; _InterlockedOr(&v, 0)")
+    ffmpeg_check_builtin(gmtime_r time.h "time_t *time; struct tm *tm; gmtime_r(time, tm)")
+    ffmpeg_check_builtin(localtime_r time.h "time_t *time; struct tm *tm; localtime_r(time, tm)")
+
+    set(code "volatile __int128 i128var = 1; i128var /= 100;")
+    ffmpeg_check_builtin(int128 "" "${code}")
+    ffmpeg_enabled(int128 int128)
+    if((NOT int128) AND WIN32 AND (CMAKE_C_COMPILER_ID STREQUAL "Clang"))
+        # Clang targeting MSVC compiles __int128, but does not link the
+        # compiler-rt builtins providing the 128-bit division helpers.
+        execute_process(
+            COMMAND "${CMAKE_C_COMPILER}" /clang:-print-libgcc-file-name /clang:--rtlib=compiler-rt
+            OUTPUT_VARIABLE library OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET
+        )
+        file(TO_CMAKE_PATH "${library}" library)
+        if((library MATCHES "\\.lib$") AND (EXISTS "${library}"))
+            ffmpeg_check_builtin(int128 "" "${code}" LIBRARIES "${library}")
+            ffmpeg_set_extralibs(int128 "${library}")
+        endif()
+    endif()
+
+    ffmpeg_check_builtin(float16 "" "_Float16 f16var")
+    ffmpeg_enabled(float16 float16)
+    if(float16)
+        if(FFMPEG_ARCH STREQUAL "aarch64")
+            ffmpeg_enable(fast_float16)
+        else()
+            ffmpeg_test_condition(result stddef.h "defined(__F16C__)")
+            if(result)
+                ffmpeg_enable(fast_float16)
+            endif()
+        endif()
+    endif()
+
+    ffmpeg_check_func(access)
+    ffmpeg_check_func_headers(stdlib.h getenv)
+
+    if(WIN32)
+        ffmpeg_check_func_headers(malloc.h _aligned_malloc)
+        ffmpeg_enabled(result _aligned_malloc)
+        ffmpeg_set(aligned_malloc "${result}")
+        ffmpeg_check_func_headers(conio.h kbhit)
+        ffmpeg_check_func_headers(io.h setmode)
+        ffmpeg_check_func_headers(io.h _open_osfhandle)
+        ffmpeg_enabled(result _open_osfhandle)
+        ffmpeg_set(open_osfhandle "${result}")
+        foreach(name IN ITEMS
+            GetModuleHandle GetProcessAffinityMask GetProcessTimes GetStdHandle
+            GetSystemTimeAsFileTime LoadLibrary MapViewOfFile PeekNamedPipe
+            SetConsoleTextAttribute SetConsoleCtrlHandler SetDllDirectory Sleep
+        )
+            ffmpeg_check_func_headers(windows.h ${name})
+        endforeach()
+        ffmpeg_check_headers(direct.h dxgidebug.h dxva.h dxva2api.h io.h windows.h)
+    endif()
+
+    # llvm-mingw provides some of these too.
+    if(NOT (WIN32 AND NOT MINGW))
+        ffmpeg_check_func(
+            memalign posix_memalign fcntl getopt getrusage gettimeofday isatty
+            mkstemp mmap mprotect sched_getaffinity setrlimit strerror_r sysconf
+            sysctl tempnam usleep
+        )
+        ffmpeg_check_lib(clock_gettime time.h clock_gettime)
+        ffmpeg_check_func_headers(time.h nanosleep)
+        ffmpeg_check_func_headers(stdlib.h arc4random_buf)
+        ffmpeg_check_func_headers(stdlib.h realpath)
+        ffmpeg_check_func_headers(setjmp.h siglongjmp)
+        ffmpeg_check_func_headers(signal.h sigaction)
+        ffmpeg_check_func_headers(glob.h glob)
+        ffmpeg_check_func_headers(sys/ioctl.h ioctl)
+        ffmpeg_check_func_headers(sys/stat.h lstat)
+        ffmpeg_check_headers(
+            poll.h sys/param.h sys/resource.h sys/select.h sys/time.h sys/un.h
+            termios.h
+        )
+        ffmpeg_check_struct("sys/stat.h" "struct stat" st_mtim.tv_nsec DEFINITIONS _BSD_SOURCE)
+        ffmpeg_check_struct("sys/time.h;sys/resource.h" "struct rusage" ru_maxrss)
+    else()
+        ffmpeg_check_func(getopt isatty tempnam)
+    endif()
+    ffmpeg_check_headers(dirent.h malloc.h unistd.h)
+
+    if(APPLE)
+        ffmpeg_check_func_headers(mach/mach_time.h mach_absolute_time)
+        ffmpeg_check_func_headers(sys/sysctl.h sysctlbyname)
+        ffmpeg_check_headers(dispatch/dispatch.h)
+    elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        ffmpeg_check_func_headers(sys/eventfd.h eventfd)
+        ffmpeg_check_func_headers(sys/prctl.h prctl)
+        ffmpeg_check_func_headers(sys/auxv.h getauxval)
+        ffmpeg_check_headers(asm/types.h linux/perf_event.h)
+    endif()
+    ffmpeg_check_headers(valgrind/memcheck.h valgrind/valgrind.h)
+
+    ffmpeg_check_builtin(stdatomic stdatomic.h "atomic_int foo, bar = -1; atomic_store(&foo, 0); foo += bar")
+    ffmpeg_check_builtin(stdbit "stdbit.h;assert.h" "static_assert(__STDC_VERSION_STDBIT_H__ >= 202311L, \"Compiler lacks stdbit.h\")")
+
+    if(NOT (WIN32 OR APPLE))
+        ffmpeg_check_lib(libdl dlfcn.h dlopen ${CMAKE_DL_LIBS})
+        ffmpeg_check_lib(libm math.h sin m)
+    elseif(NOT WIN32)
+        ffmpeg_check_lib(libdl dlfcn.h dlopen)
+        ffmpeg_check_lib(libm math.h sin)
+    endif()
+endfunction()
+
+function(_ffmpeg_configure_windows)
+    ffmpeg_check_lib(advapi32 windows.h RegCloseKey advapi32)
+    ffmpeg_check_lib(bcrypt "windows.h;bcrypt.h" BCryptGenRandom bcrypt)
+    ffmpeg_check_lib(ole32 "windows.h;objbase.h" CoTaskMemFree ole32)
+    ffmpeg_check_lib(shell32 "windows.h;shellapi.h" CommandLineToArgvW shell32)
+    ffmpeg_check_lib(psapi "windows.h;psapi.h" GetProcessMemoryInfo psapi)
+    ffmpeg_check_lib(user32 "windows.h;winuser.h" GetShellWindow user32)
+    ffmpeg_check_func_headers(windows.h VirtualAlloc)
+
+    ffmpeg_check_type("windows.h;dxgi1_5.h" IDXGIOutput5)
+    ffmpeg_check_type("windows.h;d3d11.h" ID3D11VideoDecoder)
+    ffmpeg_check_type("windows.h;d3d11.h" ID3D11VideoContext)
+    ffmpeg_check_type("windows.h;d3d12.h" ID3D12Device)
+    ffmpeg_check_type("windows.h;d3d12video.h" ID3D12VideoDecoder)
+    ffmpeg_check_type("windows.h;d3d12video.h" ID3D12VideoEncoder)
+    ffmpeg_check_type("windows.h;d3d12video.h" ID3D12VideoEncodeCommandList)
+    ffmpeg_check_type(windows.h DPI_AWARENESS_CONTEXT DEFINITIONS _WIN32_WINNT=0x0A00)
+    ffmpeg_check_type("d3d9.h;dxva2api.h" DXVA2_ConfigPictureDecode DEFINITIONS _WIN32_WINNT=0x0602)
+
+    # The resource compiler is always part of the toolchain.
+    ffmpeg_enable(gnu_windres)
+endfunction()
+
+function(_ffmpeg_configure_apple)
+    ffmpeg_check_framework(CoreFoundation)
+    ffmpeg_check_framework(CoreMedia)
+    ffmpeg_check_framework(CoreVideo)
+    ffmpeg_enabled(enabled videotoolbox)
+    if(NOT enabled)
+        return()
+    endif()
+    ffmpeg_check_framework(VideoToolbox)
+    ffmpeg_check_lib(coreservices CoreServices/CoreServices.h UTGetOSTypeFromString "-framework CoreServices")
+    ffmpeg_check_func_headers(VideoToolbox/VideoToolbox.h VTDecompressionSessionDecodeFrame LIBRARIES "-framework VideoToolbox")
+
+    # The names of these are derived from the constants.
+    foreach(name IN ITEMS
+        kCMVideoCodecType_HEVC
+        kCMVideoCodecType_HEVCWithAlpha
+        kCMVideoCodecType_VP9
+        kCMVideoCodecType_AV1
+    )
+        ffmpeg_check_func_headers(CoreMedia/CMFormatDescription.h ${name} LIBRARIES "-framework CoreMedia")
+    endforeach()
+    foreach(name IN ITEMS
+        kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
+        kCVPixelFormatType_422YpCbCr8BiPlanarVideoRange
+        kCVPixelFormatType_422YpCbCr10BiPlanarVideoRange
+        kCVPixelFormatType_422YpCbCr16BiPlanarVideoRange
+        kCVPixelFormatType_444YpCbCr8BiPlanarVideoRange
+        kCVPixelFormatType_444YpCbCr10BiPlanarVideoRange
+        kCVPixelFormatType_444YpCbCr16BiPlanarVideoRange
+    )
+        ffmpeg_check_func_headers(CoreVideo/CVPixelBuffer.h ${name} LIBRARIES "-framework CoreVideo")
+    endforeach()
+    foreach(name IN ITEMS
+        kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ
+        kCVImageBufferTransferFunction_ITU_R_2100_HLG
+        kCVImageBufferTransferFunction_Linear
+        kCVImageBufferYCbCrMatrix_ITU_R_2020
+        kCVImageBufferColorPrimaries_ITU_R_2020
+        kCVImageBufferTransferFunction_ITU_R_2020
+        kCVImageBufferTransferFunction_SMPTE_ST_428_1
+    )
+        ffmpeg_check_func_headers(CoreVideo/CVImageBuffer.h ${name} LIBRARIES "-framework CoreVideo")
+    endforeach()
+    ffmpeg_check_func_headers(VideoToolbox/VTCompressionProperties.h kVTQPModulationLevel_Default LIBRARIES "-framework CoreVideo")
+endfunction()
+
+function(_ffmpeg_configure_threads)
+    ffmpeg_disabled(w32threads w32threads)
+    if(WIN32 AND NOT w32threads)
+        ffmpeg_check_func_headers("windows.h;process.h" _beginthreadex)
+        ffmpeg_check_type(windows.h CONDITION_VARIABLE)
+        ffmpeg_check_type(windows.h INIT_ONCE)
+        ffmpeg_enabled(thread _beginthreadex)
+        ffmpeg_enabled(condition CONDITION_VARIABLE)
+        ffmpeg_enabled(once INIT_ONCE)
+        if(thread AND condition AND once)
+            ffmpeg_enable(w32threads)
+        else()
+            ffmpeg_disable(w32threads)
+        endif()
+    else()
+        ffmpeg_disable(w32threads)
+    endif()
+
+    ffmpeg_enabled(w32threads w32threads)
+    ffmpeg_disabled(pthreads pthreads)
+    if(w32threads OR pthreads)
+        ffmpeg_disable(pthreads)
+        return()
+    endif()
+
+    set(THREADS_PREFER_PTHREAD_FLAG ON)
+    find_package(Threads)
+    if(CMAKE_USE_PTHREADS_INIT)
+        ffmpeg_enable(pthreads)
+        ffmpeg_set_extralibs(pthreads Threads::Threads)
+        ffmpeg_check_builtin(sem_timedwait semaphore.h "sem_t *s; sem_init(s,0,0); sem_timedwait(s,0); sem_destroy(s)" LIBRARIES Threads::Threads)
+        ffmpeg_check_lib(pthread_set_name_np pthread.h pthread_set_name_np Threads::Threads)
+        ffmpeg_check_lib(pthread_setname_np pthread.h pthread_setname_np Threads::Threads)
+        _ffmpeg_test_func_headers(result pthread.h pthread_setaffinity_np LIBRARIES Threads::Threads DEFINITIONS _GNU_SOURCE)
+        ffmpeg_set(pthread_setaffinity_np "${result}")
+    endif()
+endfunction()
+
+function(_ffmpeg_configure_symver)
+    ffmpeg_enabled(symver symver)
+    if((NOT symver) OR WIN32 OR APPLE)
+        ffmpeg_disable(symver)
+        return()
+    endif()
+    ffmpeg_try(result COMPILE "void ff_foo(void) __asm__ (\"av_foo@VERSION\");\nvoid ff_foo(void) { __asm__(\"\"); }")
+    ffmpeg_set(symver_asm_label "${result}")
+    ffmpeg_try(result COMPILE "__asm__(\".symver ff_foo,av_foo@VERSION\");\nvoid ff_foo(void) {}")
+    ffmpeg_set(symver_gnu_asm "${result}")
+endfunction()
+
+macro(_ffmpeg_configure_flags)
+    ffmpeg_enabled(_ffmpeg_pic pic)
+    if(_ffmpeg_pic)
+        list(APPEND FFMPEG_DEFINITIONS PIC)
+    endif()
+
+    if(MSVC)
+        # The clang-cl driver passes these on to clang only when prefixed.
+        if(CMAKE_C_COMPILER_ID MATCHES "Clang")
+            list(APPEND FFMPEG_C_FLAGS /clang:-fno-math-errno /clang:-fno-signed-zeros)
+        else()
+            ffmpeg_check_cflags(FFMPEG_C_FLAGS /utf-8)
+            ffmpeg_test_condition(_ffmpeg_result windows.h "_MSC_FULL_VER >= 193030705")
+            if(_ffmpeg_result)
+                list(APPEND FFMPEG_C_FLAGS /options:strict)
+            endif()
+        endif()
+        ffmpeg_enable(pragma_deprecated)
+    else()
+        ffmpeg_check_cflags(FFMPEG_C_FLAGS -fomit-frame-pointer -fno-math-errno -fno-signed-zeros)
+        if(APPLE)
+            ffmpeg_check_cflags(FFMPEG_C_FLAGS -Werror=partial-availability -fno-common)
+        endif()
+        if(CMAKE_C_COMPILER_ID MATCHES "Clang")
+            ffmpeg_check_cflags(FFMPEG_C_FLAGS -mstack-alignment=16)
+        elseif(CMAKE_C_COMPILER_VERSION VERSION_LESS 13)
+            # Historically has been buggy.
+            ffmpeg_check_cflags(FFMPEG_C_FLAGS -fno-tree-vectorize)
+        endif()
+
+        ffmpeg_check_cflags(FFMPEG_C_FLAGS
+            -Werror=implicit-function-declaration
+            -Werror=missing-prototypes
+            -Werror=return-type
+        )
+        ffmpeg_check_cflags(FFMPEG_WARNING_FLAGS
+            -Wall
+            -Wdisabled-optimization
+            -Wpointer-arith
+            -Wredundant-decls
+            -Wwrite-strings
+            -Wtype-limits
+            -Wundef
+            -Wempty-body
+            -Wmissing-prototypes
+            -Wstrict-prototypes
+            -Wno-parentheses
+            -Wno-switch
+            -Wno-format-zero-length
+            -Wno-pointer-sign
+            -Wno-unused-const-variable
+            -Wno-bool-operation
+            -Wno-char-subscripts
+            -Wno-implicit-const-int-float-conversion
+            -Wno-microsoft-enum-forward-reference
+        )
+        if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
+            ffmpeg_check_cflags(FFMPEG_WARNING_FLAGS -Wno-maybe-uninitialized)
+        endif()
+    endif()
+
+    # Replacements for headers that the toolchain does not have.
+    ffmpeg_enabled(_ffmpeg_result stdatomic)
+    if(NOT _ffmpeg_result)
+        list(APPEND FFMPEG_INCLUDE_DIRECTORIES "${FFMPEG_SOURCE_DIR}/compat/atomics")
+        ffmpeg_enabled(_ffmpeg_result atomics_win32)
+        if(NOT _ffmpeg_result)
+            message(FATAL_ERROR "The compiler does not support atomics.")
+        endif()
+        list(APPEND FFMPEG_INCLUDE_DIRECTORIES "${FFMPEG_SOURCE_DIR}/compat/atomics/win32")
+    endif()
+    ffmpeg_enabled(_ffmpeg_result stdbit)
+    if(NOT _ffmpeg_result)
+        list(APPEND FFMPEG_INCLUDE_DIRECTORIES "${FFMPEG_SOURCE_DIR}/compat/stdbit")
+    endif()
+    if(APPLE)
+        ffmpeg_enabled(_ffmpeg_result dispatch_dispatch_h)
+        if(_ffmpeg_result)
+            list(APPEND FFMPEG_INCLUDE_DIRECTORIES "${FFMPEG_SOURCE_DIR}/compat/dispatch_semaphore")
+        endif()
+    endif()
+endmacro()
+
+# Checks that were skipped have to count as failed. The dependencies of other
+# features would enable them otherwise.
+function(_ffmpeg_configure_skipped)
+    set(names "")
+    foreach(list IN ITEMS
+        BUILTIN_LIST HEADERS_LIST INTRINSICS_LIST SYSTEM_FEATURES SYSTEM_FUNCS
+        SYSTEM_LIBRARIES TOOLCHAIN_FEATURES TYPES_LIST
+    )
+        ffmpeg_get_list(entries ${list})
+        list(APPEND names ${entries})
+    endforeach()
+    # Derived from other features instead of being checked.
+    list(REMOVE_ITEM names threads)
+
+    # Libraries refer to system libraries that are not part of any list.
+    ffmpeg_get_list(options CONFIG_LIST)
+    ffmpeg_get_list(libraries LIBRARY_LIST)
+    foreach(library IN LISTS libraries)
+        get_property(entries GLOBAL PROPERTY "FFMPEG_suggest_${library}")
+        list(REMOVE_ITEM entries ${options})
+        list(APPEND names ${entries})
+    endforeach()
+
+    foreach(name IN LISTS names)
+        ffmpeg_enabled(enabled "${name}")
+        if(NOT enabled)
+            ffmpeg_disable("${name}")
+        endif()
+    endforeach()
+endfunction()
+
+# Sets up the state of all features. Has to be a macro as this sets variables
+# and enables languages for the calling directory.
+macro(ffmpeg_configure)
+    ffmpeg_load_configure("${FFMPEG_SOURCE_DIR}/configure")
+    _ffmpeg_configure_platform()
+
+    ffmpeg_get_list(_ffmpeg_options ARCH_EXT_LIST)
+    ffmpeg_get_list(_ffmpeg_have HAVE_LIST_CMDLINE)
+    ffmpeg_get_list(_ffmpeg_threads THREADS_LIST)
+    # Codecs and the like follow together with the libraries containing them.
+    set(_ffmpeg_config "")
+    foreach(_ffmpeg_name IN ITEMS
+        EXTERNAL_LIBRARY_LIST EXTERNAL_AUTODETECT_LIBRARY_LIST
+        HWACCEL_LIBRARY_LIST HWACCEL_AUTODETECT_LIBRARY_LIST
+        FEATURE_LIST LICENSE_LIST LIBRARY_LIST PROGRAM_LIST SUBSYSTEM_LIST
+    )
+        ffmpeg_get_list(_ffmpeg_names ${_ffmpeg_name})
+        list(APPEND _ffmpeg_config ${_ffmpeg_names})
+    endforeach()
+    ffmpeg_apply_user_options(${_ffmpeg_options} ${_ffmpeg_have} ${_ffmpeg_threads} ${_ffmpeg_config} asm autodetect pic)
+    _ffmpeg_configure_defaults()
+
+    ffmpeg_enabled(_ffmpeg_asm asm)
+    if(NOT _ffmpeg_asm)
+        ffmpeg_get_list(_ffmpeg_names ARCH_EXT_LIST)
+        ffmpeg_disable(${_ffmpeg_names} x86asm inline_asm)
+    endif()
+
+    # Assembler
+    if(FFMPEG_ARCH STREQUAL "x86")
+        ffmpeg_enabled(_ffmpeg_x86asm x86asm)
+        ffmpeg_enabled(_ffmpeg_mmx mmx)
+        if(_ffmpeg_x86asm AND _ffmpeg_mmx)
+            find_program(CMAKE_ASM_NASM_COMPILER NAMES nasm HINTS ENV NASM_DIR PATHS "$ENV{ProgramFiles}/NASM" "$ENV{LOCALAPPDATA}/bin/NASM")
+            if(NOT CMAKE_ASM_NASM_COMPILER)
+                message(FATAL_ERROR "nasm was not found. Install it or set CMAKE_ASM_NASM_COMPILER to its path, or use DISABLE_X86ASM for a build without hand-optimized assembly.")
+            endif()
+            enable_language(ASM_NASM)
+        else()
+            ffmpeg_disable(x86asm)
+        endif()
+    else()
+        ffmpeg_disable(x86asm)
+        if(_ffmpeg_asm)
+            if(CMAKE_C_COMPILER_ID STREQUAL "MSVC" AND NOT CMAKE_ASM_COMPILER)
+                # The assembler from MSVC uses a different syntax.
+                find_program(CMAKE_ASM_COMPILER NAMES clang-cl clang)
+                if(NOT CMAKE_ASM_COMPILER)
+                    message(FATAL_ERROR "The assembler from MSVC does not support GNU assembler syntax. Install clang, or use DISABLE_ASM for a build without hand-optimized assembly.")
+                endif()
+            endif()
+            enable_language(ASM)
+        endif()
+    endif()
+
+    _ffmpeg_configure_libc()
+
+    ffmpeg_enabled(_ffmpeg_inline inline_asm)
+    if(_ffmpeg_inline)
+        ffmpeg_check_inline_asm(inline_asm "\"\" ::")
+    endif()
+    ffmpeg_check_inline_asm(inline_asm_nonlocal_labels "\"Label:\\n\"")
+    ffmpeg_check_cc(pragma_deprecated "" "_Pragma(\"GCC diagnostic push\") _Pragma(\"GCC diagnostic ignored \\\"-Wdeprecated-declarations\\\"\")")
+
+    if(FFMPEG_ARCH STREQUAL "x86")
+        _ffmpeg_configure_x86()
+    elseif(_ffmpeg_asm)
+        _ffmpeg_configure_aarch64()
+    endif()
+    ffmpeg_check_cc(intrinsics_neon arm_neon.h "int16x8_t test = vdupq_n_s16(0)")
+
+    _ffmpeg_configure_functions()
+    if(WIN32)
+        _ffmpeg_configure_windows()
+    elseif(APPLE)
+        _ffmpeg_configure_apple()
+    endif()
+    _ffmpeg_configure_threads()
+    _ffmpeg_configure_symver()
+    if(CMAKE_INTERPROCEDURAL_OPTIMIZATION)
+        ffmpeg_disable(inline_asm_direct_symbol_refs)
+        if(WIN32)
+            # See https://github.com/llvm/llvm-project/issues/76046.
+            ffmpeg_disable(inline_asm_nonlocal_labels)
+        endif()
+    endif()
+    _ffmpeg_configure_flags()
+    ffmpeg_configure_dependencies()
+    _ffmpeg_configure_skipped()
+
+    if(NOT _ffmpeg_asm)
+        # Also leaves out the architecture specific C code, as in configure.
+        set(FFMPEG_ARCH "c")
+        ffmpeg_get_list(_ffmpeg_names ARCH_LIST)
+        ffmpeg_disable(${_ffmpeg_names})
+    endif()
+
+    ffmpeg_get_list(_ffmpeg_config CONFIG_LIST)
+    ffmpeg_get_list(_ffmpeg_extra CONFIG_EXTRA)
+    ffmpeg_get_list(_ffmpeg_have HAVE_LIST)
+    ffmpeg_check_deps(${_ffmpeg_config} ${_ffmpeg_extra} ${_ffmpeg_have})
+endmacro()
