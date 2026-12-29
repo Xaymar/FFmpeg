@@ -49,6 +49,16 @@ function(ffmpeg_target_defaults TARGET)
             target_compile_definitions(${TARGET} PRIVATE "$<${nasm}:PREFIX>")
         endif()
         target_compile_options(${TARGET} PRIVATE "$<${nasm}:-P${FFMPEG_BINARY_DIR}/config.asm>")
+        if(APPLE)
+            # ld warns about every object without a platform load command.
+            set(minos "${CMAKE_OSX_DEPLOYMENT_TARGET}")
+            if(NOT minos)
+                set(minos 11.0)
+            endif()
+            string(REPLACE "." "," minos "${minos}")
+            target_compile_options(${TARGET} PRIVATE
+                "$<${nasm}:SHELL:--pragma \"macho build_version macos,${minos}\">")
+        endif()
     endif()
 
     ffmpeg_enabled(pic pic)
