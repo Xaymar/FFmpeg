@@ -542,7 +542,10 @@ function(_ffmpeg_configure_apple)
     endif()
     ffmpeg_check_framework(VideoToolbox)
     ffmpeg_check_lib(coreservices CoreServices/CoreServices.h UTGetOSTypeFromString "-framework CoreServices")
-    ffmpeg_check_func_headers(VideoToolbox/VideoToolbox.h VTDecompressionSessionDecodeFrame LIBRARIES "-framework VideoToolbox")
+    ffmpeg_check_func_headers(VideoToolbox/VTCompressionSession.h VTCompressionSessionPrepareToEncodeFrames LIBRARIES "-framework VideoToolbox")
+    foreach(name IN ITEMS VTDecompressionSessionDecodeFrame VTPixelTransferSessionCreate VTPixelRotationSessionCreate)
+        ffmpeg_check_func_headers(VideoToolbox/VideoToolbox.h ${name} LIBRARIES "-framework VideoToolbox")
+    endforeach()
 
     # The names of these are derived from the constants.
     foreach(name IN ITEMS
