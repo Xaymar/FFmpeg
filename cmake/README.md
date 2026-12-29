@@ -1,6 +1,6 @@
 # Building FFmpeg with CMake
 
-An alternative to `configure` and `make` that builds natively on every platform, without a POSIX shell. This is a work in progress: only **libavutil** is available so far.
+An alternative to `configure` and `make` that builds natively on every platform, without a POSIX shell. This is a work in progress: only **libavutil** and **libavcodec** are available so far. External libraries for codecs, such as zlib, are not supported yet, so the codecs that need one (PNG, among others) are not built.
 
 ```sh
 cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Release
@@ -36,11 +36,25 @@ Features are controlled with `ENABLE_<NAME>` and `DISABLE_<NAME>`, using the nam
 | `FFMPEG_TESTS` | on, off as a subproject | Test programs and FATE. |
 | `FFMPEG_EXTERNALCONTENT` | | Path to a local copy of `ExternalContent.cmake`. |
 
+### Codecs, parsers and filters
+
+All codecs, parsers, bitstream filters and hardware accelerators are enabled by default. They can be selected with the same names as in `configure`:
+
+| Option | `configure` |
+| ------ | ----------- |
+| `DISABLE_EVERYTHING` | `--disable-everything` |
+| `DISABLE_DECODERS`, `DISABLE_ENCODERS`, `DISABLE_PARSERS`, `DISABLE_BSFS`, `DISABLE_HWACCELS` | `--disable-decoders`, ... |
+| `ENABLE_H264_DECODER`, `DISABLE_AAC_ENCODER`, ... | `--enable-decoder=h264`, `--disable-encoder=aac` |
+
+For example, `-DDISABLE_EVERYTHING=ON -DENABLE_H264_DECODER=ON -DENABLE_H264_PARSER=ON` builds only what is needed to decode H.264. Wildcards are not supported.
+
+Hardcoded tables and the Vulkan codecs, which need a shader compiler, are not supported yet.
+
 External libraries are downloaded with [ExternalContent](https://github.com/Xaymar/cmake-externalcontent), and only if they are enabled.
 
 ## Using FFmpeg from another project
 
-Both `find_package(FFmpeg COMPONENTS avutil)` after installing it, and `add_subdirectory()`, provide the target `FFmpeg::avutil`. It refers to the shared library if there is one. `FFmpeg::avutil-static` and `FFmpeg::avutil-shared` are available to pick one.
+Both `find_package(FFmpeg COMPONENTS avcodec)` after installing it, and `add_subdirectory()`, provide the targets `FFmpeg::avcodec` and `FFmpeg::avutil`. These refer to the shared libraries if there are any. `FFmpeg::avcodec-static`, `FFmpeg::avcodec-shared` and so on are available to pick one.
 
 ## How it works
 
@@ -48,10 +62,10 @@ Everything that changes often upstream is read from the existing files, instead 
 
 | File | Purpose |
 | ---- | ------- |
-| `FFmpegState.cmake` | Reads the lists of features and the dependencies between them from `configure`, and resolves them the same way. |
+| `FFmpegState.cmake` | Reads the lists of features and components and the dependencies between them from `configure` and the sources, and resolves them the same way. |
 | `FFmpegConfigure.cmake` | Checks the system and the toolchain. This is the part that mirrors `configure` by hand, with the same names and order. |
 | `FFmpegChecks.cmake` | The individual kinds of checks. Failed ones are logged to `CMakeFiles/FFmpegChecks/failed.log`. |
 | `FFmpegDependencies.cmake` | External libraries. |
-| `FFmpegConfigHeaders.cmake` | Writes `config.h`, `config.asm`, `avconfig.h` and `ffversion.h`. |
+| `FFmpegConfigHeaders.cmake` | Writes `config.h`, `config_components.h`, their assembly variants, the lists of components, `avconfig.h` and `ffversion.h`. |
 | `FFmpegMakefile.cmake` | Reads the object files, headers and tests from the Makefiles. |
 | `FFmpegLibrary.cmake` | Turns all of that into targets, tests and installation rules. |
