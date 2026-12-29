@@ -102,7 +102,7 @@ function(_ffmpeg_configure_defaults)
     ffmpeg_enable_weak(${names})
 
     # The libraries that this build already supports.
-    ffmpeg_enable_weak(avutil)
+    ffmpeg_enable_weak(avutil avcodec)
     ffmpeg_get_list(names LIBRARY_LIST)
     ffmpeg_get_list(programs PROGRAM_LIST)
     foreach(name IN LISTS names programs)
@@ -118,7 +118,7 @@ function(_ffmpeg_configure_defaults)
         swscale_alpha
         unstable
         valgrind_backtrace
-        faan
+        faan faandct faanidct
     )
 
     # Selected by several filters in configure. This is part of the public API
@@ -402,6 +402,8 @@ function(_ffmpeg_configure_functions)
             ffmpeg_set_extralibs(int128 "${library}")
         endif()
     endif()
+
+    ffmpeg_check_cc(const_nan math.h "struct { double d; } static const bar[] = { { NAN } }")
 
     ffmpeg_check_builtin(float16 "" "_Float16 f16var")
     ffmpeg_enabled(float16 float16)
@@ -836,6 +838,8 @@ macro(ffmpeg_configure)
     endif()
     _ffmpeg_configure_flags()
     ffmpeg_configure_dependencies()
+    # These need build steps that do not exist yet.
+    _ffmpeg_unsupported(hardcoded_tables spirv_compiler)
     _ffmpeg_configure_skipped()
 
     if(NOT _ffmpeg_asm)
