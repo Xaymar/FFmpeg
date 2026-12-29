@@ -212,7 +212,8 @@ function(_ffmpeg_configure_x86)
 
     ffmpeg_enabled(x86asm x86asm)
     if(x86asm)
-        ffmpeg_check_x86asm(x86asm "movbe ecx, [5]")
+        # Unlike [5] as used by configure, this has no warning in nasm 3.
+        ffmpeg_check_x86asm(x86asm "movbe ecx, [eax]")
         ffmpeg_enabled(x86asm x86asm)
         if(NOT x86asm)
             message(FATAL_ERROR "nasm '${CMAKE_ASM_NASM_COMPILER}' is too old or not working. Update it, or use DISABLE_X86ASM for a build without hand-optimized assembly.")
