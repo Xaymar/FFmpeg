@@ -240,14 +240,16 @@ function(ffmpeg_check_x86asm NAME CODE)
         file(WRITE "${dir}/${hash}.asm" "${CODE}\n")
         execute_process(
             COMMAND "${CMAKE_ASM_NASM_COMPILER}" -f "${CMAKE_ASM_NASM_OBJECT_FORMAT}" -Werror -o "${dir}/${hash}.o" "${dir}/${hash}.asm"
-            RESULT_VARIABLE code
-            OUTPUT_QUIET ERROR_QUIET
+            RESULT_VARIABLE result
+            OUTPUT_VARIABLE output
+            ERROR_VARIABLE output
         )
         file(REMOVE "${dir}/${hash}.o")
-        if(code EQUAL 0)
+        if(result EQUAL 0)
             set(${cache} TRUE CACHE INTERNAL "")
         else()
             set(${cache} FALSE CACHE INTERNAL "")
+            file(APPEND "${dir}/failed.log" "=== ${hash} (NASM)\n${CODE}\n---\n${output}\n\n")
         endif()
     endif()
     _ffmpeg_report("${NAME}" "${${cache}}")
