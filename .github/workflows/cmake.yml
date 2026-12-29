@@ -7,6 +7,7 @@ on:
       - "**/CMakeLists.txt"
       - "cmake/**"
       - "configure"
+      - "libavcodec/**"
       - "libavutil/**"
   workflow_dispatch:
 
