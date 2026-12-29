@@ -206,7 +206,7 @@ function(_ffmpeg_write_pkgconfig NAME DESCRIPTION VERSION)
     if(IS_ABSOLUTE "${CMAKE_INSTALL_LIBDIR}")
         set(prefix "${CMAKE_INSTALL_PREFIX}")
     else()
-        file(RELATIVE_PATH prefix "/${CMAKE_INSTALL_LIBDIR}/pkgconfig" "/")
+        file(RELATIVE_PATH prefix "${CMAKE_CURRENT_BINARY_DIR}/${CMAKE_INSTALL_LIBDIR}/pkgconfig" "${CMAKE_CURRENT_BINARY_DIR}")
         string(REGEX REPLACE "/$" "" prefix "\${pcfiledir}/${prefix}")
     endif()
 
