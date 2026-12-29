@@ -558,6 +558,12 @@ function(_ffmpeg_configure_symver)
 endfunction()
 
 macro(_ffmpeg_configure_flags)
+    # Many compilers build position independent executables by default, which
+    # needs the assembly to be position independent as well.
+    ffmpeg_test_condition(_ffmpeg_result stdlib.h "defined(__PIC__) || defined(__pic__) || defined(PIC)")
+    if(_ffmpeg_result)
+        ffmpeg_enable_weak(pic)
+    endif()
     ffmpeg_enabled(_ffmpeg_pic pic)
     if(_ffmpeg_pic)
         list(APPEND FFMPEG_DEFINITIONS PIC)
