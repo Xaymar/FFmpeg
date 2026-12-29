@@ -172,7 +172,7 @@ function(_ffmpeg_library_usage TARGET)
 endfunction()
 
 # Writes the pkg-config file, see ffbuild/pkgconfig_generate.sh.
-function(_ffmpeg_write_pkgconfig NAME DESCRIPTION VERSION)
+function(_ffmpeg_write_pkgconfig NAME DESCRIPTION VERSION REQUIRES)
     set(libs "")
     foreach(library IN LISTS ARGN)
         if(library STREQUAL "Threads::Threads")
@@ -190,7 +190,11 @@ function(_ffmpeg_write_pkgconfig NAME DESCRIPTION VERSION)
     if(shared)
         set(public "")
         set(private "${libs}")
+        set(requires "")
+        set(requires_private "${REQUIRES}")
     else()
+        set(requires "${REQUIRES}")
+        set(requires_private "")
         set(public "${libs}")
         set(private "")
     endif()
@@ -219,8 +223,8 @@ includedir=${INCLUDEDIR}
 Name: lib${NAME}
 Description: ${DESCRIPTION}
 Version: ${VERSION}
-Requires:
-Requires.private:
+Requires: ${requires}
+Requires.private: ${requires_private}
 Conflicts:
 Libs: -L\${libdir} -l${NAME}${public}
 Libs.private:${private}
@@ -314,6 +318,24 @@ function(ffmpeg_add_library NAME)
     _ffmpeg_read_version(version ${NAME})
     ffmpeg_get_extralibs(libraries ${NAME})
 
+    # Other libraries of FFmpeg that this one uses.
+    set(dependencies "")
+    set(requires "")
+    ffmpeg_get_list(all LIBRARY_LIST)
+    get_property(entries GLOBAL PROPERTY "FFMPEG_deps_${NAME}")
+    foreach(entry IN LISTS entries)
+        if(entry IN_LIST all)
+            list(APPEND dependencies ${entry})
+            _ffmpeg_read_version(dependency_version ${entry})
+            list(APPEND requires "lib${entry} >= ${dependency_version}")
+        endif()
+    endforeach()
+    list(JOIN requires ", " requires)
+    set(static_dependencies ${dependencies})
+    list(TRANSFORM static_dependencies APPEND "-static")
+    set(shared_dependencies ${dependencies})
+    list(TRANSFORM shared_dependencies APPEND "-shared")
+
     ffmpeg_enabled(shared shared)
     ffmpeg_enabled(static static)
     if(NOT (shared OR static))
@@ -323,6 +345,10 @@ function(ffmpeg_add_library NAME)
     # Both kinds of libraries share the same object files, just as upstream.
     add_library(${NAME}-objects OBJECT ${sources})
     ffmpeg_target_defaults(${NAME}-objects)
+    foreach(dependency IN LISTS dependencies)
+        # Only for the include directories of external libraries, and ordering.
+        add_dependencies(${NAME}-objects ${dependency}-objects)
+    endforeach()
     # Some of the assembly includes files relative to itself.
     if(FFMPEG_ARCH STREQUAL "x86")
         target_include_directories(${NAME}-objects PRIVATE "${dir}/x86")
@@ -335,7 +361,7 @@ function(ffmpeg_add_library NAME)
         if(FFMPEG_ARCH STREQUAL "x86")
             target_include_directories(${NAME}-static PRIVATE "${dir}/x86")
         endif()
-        target_link_libraries(${NAME}-static INTERFACE ${libraries})
+        target_link_libraries(${NAME}-static INTERFACE ${static_dependencies} ${libraries})
         set_target_properties(${NAME}-static PROPERTIES OUTPUT_NAME "${NAME}" LINKER_LANGUAGE C)
         if(WIN32 AND shared AND NOT MINGW)
             # Would have the same name as the import library.
@@ -351,7 +377,7 @@ function(ffmpeg_add_library NAME)
         _ffmpeg_objects_to_sources(shared_sources "${dir}" ${shared_objects})
         add_library(${NAME}-shared SHARED "$<TARGET_OBJECTS:${NAME}-objects>" ${shared_sources})
         ffmpeg_target_defaults(${NAME}-shared)
-        target_link_libraries(${NAME}-shared PRIVATE ${libraries})
+        target_link_libraries(${NAME}-shared PUBLIC ${shared_dependencies} PRIVATE ${libraries})
         set_target_properties(${NAME}-shared PROPERTIES OUTPUT_NAME "${NAME}" LINKER_LANGUAGE C)
         if(WIN32)
             set_target_properties(${NAME}-shared PROPERTIES RUNTIME_OUTPUT_NAME "${NAME}-${version_MAJOR}" PREFIX "")
@@ -386,7 +412,7 @@ function(ffmpeg_add_library NAME)
             DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/libavutil"
         )
     endif()
-    _ffmpeg_write_pkgconfig(${NAME} "${MK_DESC}" "${version}" ${libraries})
+    _ffmpeg_write_pkgconfig(${NAME} "${MK_DESC}" "${version}" "${requires}" ${libraries})
 
     if(FFMPEG_TESTS)
         foreach(test IN LISTS tests)
