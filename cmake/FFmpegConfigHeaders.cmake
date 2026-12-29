@@ -50,6 +50,24 @@ function(_ffmpeg_c_escape OUT TEXT)
     set(${OUT} "${text}" PARENT_SCOPE)
 endfunction()
 
+# See print_enabled_components() in configure. Additional arguments are entries
+# that are always part of the list.
+function(_ffmpeg_write_component_list PATH TYPE NAME LIST)
+    set(content "static const ${TYPE} * const ${NAME}[] = {\n")
+    ffmpeg_get_list(components ${LIST})
+    foreach(component IN LISTS components)
+        ffmpeg_enabled(enabled ${component})
+        if(enabled)
+            string(APPEND content "    &ff_${component},\n")
+        endif()
+    endforeach()
+    foreach(component IN LISTS ARGN)
+        string(APPEND content "    &ff_${component},\n")
+    endforeach()
+    string(APPEND content "    NULL };\n")
+    _ffmpeg_write_if_different("${FFMPEG_BINARY_DIR}/${PATH}" "${content}")
+endfunction()
+
 function(ffmpeg_write_config_headers)
     # License, see the end of the license checks in configure.
     ffmpeg_enabled(gpl gpl)
@@ -122,6 +140,23 @@ ${year}
 
     _ffmpeg_write_if_different("${FFMPEG_BINARY_DIR}/config.h" "${header}")
     _ffmpeg_write_if_different("${FFMPEG_BINARY_DIR}/config.asm" "${asm}")
+
+    # Components, and the lists of them that the libraries include.
+    set(components "/* ${notice} */
+#ifndef FFMPEG_CONFIG_COMPONENTS_H
+#define FFMPEG_CONFIG_COMPONENTS_H
+")
+    set(header "${components}")
+    set(asm "; ${notice}\n")
+    ffmpeg_get_list(names ALL_COMPONENTS)
+    _ffmpeg_print_config(CONFIG_ ${names})
+    string(APPEND header "#endif /* FFMPEG_CONFIG_COMPONENTS_H */\n")
+    _ffmpeg_write_if_different("${FFMPEG_BINARY_DIR}/config_components.h" "${header}")
+    _ffmpeg_write_if_different("${FFMPEG_BINARY_DIR}/config_components.asm" "${asm}")
+
+    _ffmpeg_write_component_list(libavcodec/codec_list.c FFCodec codec_list CODEC_LIST)
+    _ffmpeg_write_component_list(libavcodec/parser_list.c FFCodecParser parser_list PARSER_LIST)
+    _ffmpeg_write_component_list(libavcodec/bsf_list.c FFBitStreamFilter bitstream_filters BSF_LIST source_bsf sink_bsf)
 
     # Public part of the configuration.
     set(header "/* ${notice} */\n#ifndef AVUTIL_AVCONFIG_H\n#define AVUTIL_AVCONFIG_H\n")

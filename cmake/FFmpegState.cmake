@@ -23,6 +23,24 @@
 
 include_guard(GLOBAL)
 
+# Finds the names of all declarations matching a pattern, where "@" stands for
+# the semicolon.
+function(_ffmpeg_find_extern OUT PATH PATTERN SUFFIX)
+    set(path "${FFMPEG_SOURCE_DIR}/${PATH}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${path}")
+    file(READ "${path}" content)
+    string(REPLACE ";" "@" content "\n${content}")
+    string(REPLACE "[" " " content "${content}")
+    string(REPLACE "]" " " content "${content}")
+    string(REGEX MATCHALL "${PATTERN}" matches "${content}")
+    set(result "")
+    foreach(match IN LISTS matches)
+        string(REGEX MATCH "${PATTERN}" _ "${match}")
+        list(APPEND result "${CMAKE_MATCH_1}${SUFFIX}")
+    endforeach()
+    set(${OUT} "${result}" PARENT_SCOPE)
+endfunction()
+
 # ffmpeg_load_configure(<path>)
 # Reads all the "NAME_LIST" and "name_deps" style variables from configure.
 function(ffmpeg_load_configure PATH)
@@ -39,6 +57,31 @@ function(ffmpeg_load_configure PATH)
     foreach(match IN LISTS matches)
         string(REGEX MATCH "^\n([A-Z0-9_]+)=\"([^\"]*)\"$" _ "${match}")
         set_property(GLOBAL PROPERTY "FFMPEG_LIST_${CMAKE_MATCH_1}" "${CMAKE_MATCH_2}")
+    endforeach()
+
+    # NAME_LIST=$(find_things_extern ...): the components are declared in the
+    # source code of the libraries.
+    string(REGEX MATCHALL "\n[A-Z_]+_LIST=\\$\\(find_[a-z]+_extern [^)\n]*\\)" matches "${content}")
+    foreach(match IN LISTS matches)
+        if(match MATCHES "^\n([A-Z_]+)=\\$\\(find_things_extern +([a-z]+) +([A-Za-z0-9_]+) +([^ )]+) *([a-z]*)\\)$")
+            set(list "${CMAKE_MATCH_1}")
+            set(thing "${CMAKE_MATCH_2}")
+            set(type "${CMAKE_MATCH_3}")
+            set(file "${CMAKE_MATCH_4}")
+            set(suffix "${CMAKE_MATCH_5}")
+            if(NOT suffix)
+                set(suffix "${thing}")
+            endif()
+            _ffmpeg_find_extern(names "${file}" "extern const[^\n]*${type} *ff_([A-Za-z0-9_]+)_${thing} *@" "_${suffix}")
+        elseif(match MATCHES "^\n([A-Z_]+)=\\$\\(find_filters_extern +([^ )]+)\\)$")
+            set(list "${CMAKE_MATCH_1}")
+            set(file "${CMAKE_MATCH_2}")
+            _ffmpeg_find_extern(names "${file}" "\nextern const FFFilter ff_[avfsinkrc]+_([A-Za-z0-9_]+) *@" "_filter")
+        else()
+            message(FATAL_ERROR "Unable to parse '${match}' from configure.")
+        endif()
+        list(JOIN names " " names)
+        set_property(GLOBAL PROPERTY "FFMPEG_LIST_${list}" "${names}")
     endforeach()
 
     # feature_deps="..."
@@ -325,13 +368,13 @@ function(ffmpeg_set_extralibs NAME)
     set_property(GLOBAL PROPERTY "FFMPEG_LINK_${NAME}" "${ARGN}")
 endfunction()
 
-# ffmpeg_get_extralibs(<out> <name>)
-# Collects the libraries needed for a feature and its dependencies.
-function(ffmpeg_get_extralibs OUT NAME)
+# ffmpeg_get_extralibs(<out> <name>...)
+# Collects the libraries needed for features and their dependencies.
+function(ffmpeg_get_extralibs OUT)
     ffmpeg_get_list(libraries LIBRARY_LIST)
     set(result "")
     set(visited "")
-    set(pending "${NAME}")
+    set(pending ${ARGN})
     while(pending)
         list(POP_FRONT pending name)
         if("${name}" IN_LIST visited)

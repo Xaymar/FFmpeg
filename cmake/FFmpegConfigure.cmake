@@ -164,6 +164,57 @@ function(_ffmpeg_unsupported)
     endforeach()
 endfunction()
 
+# Components are the codecs, parsers and so on of the libraries. All of them are
+# enabled unless DISABLE_EVERYTHING or DISABLE_<GROUP> is set, such as
+# DISABLE_DECODERS. ENABLE_<NAME>_<TYPE>, such as ENABLE_H264_DECODER, enables
+# a single one.
+function(_ffmpeg_configure_components)
+    ffmpeg_disabled(nothing everything)
+    set_property(GLOBAL PROPERTY FFMPEG_STATE_everything "")
+
+    ffmpeg_get_list(groups COMPONENT_LIST)
+    foreach(group IN LISTS groups)
+        ffmpeg_disabled(disabled ${group})
+        ffmpeg_enabled(enabled ${group})
+        # The state of the group itself is derived from its components.
+        set_property(GLOBAL PROPERTY "FFMPEG_STATE_${group}" "")
+
+        string(TOUPPER "${group}" upper)
+        string(REGEX REPLACE "S$" "_LIST" upper "${upper}")
+        ffmpeg_get_list(components ${upper})
+        # See "_if_any" in configure.
+        set_property(GLOBAL PROPERTY "FFMPEG_if_any_${group}" "${components}")
+        if(NOT (disabled OR (nothing AND NOT enabled)))
+            ffmpeg_enable_weak(${components})
+        endif()
+    endforeach()
+    ffmpeg_enable_weak(frame_thread_encoder)
+endfunction()
+
+# Components of libraries that are not being built are disabled, see
+# disable_components() in configure.
+function(_ffmpeg_configure_library_components)
+    ffmpeg_get_list(libraries LIBRARY_LIST)
+    ffmpeg_check_deps(${libraries})
+    foreach(library IN LISTS libraries)
+        ffmpeg_enabled(enabled ${library})
+        string(TOUPPER "${library}_COMPONENTS" list)
+        get_property(known GLOBAL PROPERTY "FFMPEG_LIST_${list}" SET)
+        if(enabled OR NOT known)
+            continue()
+        endif()
+        ffmpeg_get_list(groups ${list})
+        foreach(group IN LISTS groups)
+            string(TOUPPER "${group}" upper)
+            string(REGEX REPLACE "S$" "_LIST" upper "${upper}")
+            ffmpeg_get_list(components ${upper})
+            foreach(component IN LISTS components)
+                _ffmpeg_disable_with_reason(${component} "lib${library} is not being built.")
+            endforeach()
+        endforeach()
+    endforeach()
+endfunction()
+
 macro(_ffmpeg_configure_libc)
     list(APPEND FFMPEG_DEFINITIONS _ISOC11_SOURCE _FILE_OFFSET_BITS=64 _LARGEFILE_SOURCE)
 
@@ -686,7 +737,8 @@ macro(ffmpeg_configure)
     ffmpeg_get_list(_ffmpeg_options ARCH_EXT_LIST)
     ffmpeg_get_list(_ffmpeg_have HAVE_LIST_CMDLINE)
     ffmpeg_get_list(_ffmpeg_threads THREADS_LIST)
-    # Codecs and the like follow together with the libraries containing them.
+    ffmpeg_get_list(_ffmpeg_components ALL_COMPONENTS)
+    ffmpeg_get_list(_ffmpeg_groups COMPONENT_LIST)
     set(_ffmpeg_config "")
     foreach(_ffmpeg_name IN ITEMS
         EXTERNAL_LIBRARY_LIST EXTERNAL_AUTODETECT_LIBRARY_LIST
@@ -696,8 +748,9 @@ macro(ffmpeg_configure)
         ffmpeg_get_list(_ffmpeg_names ${_ffmpeg_name})
         list(APPEND _ffmpeg_config ${_ffmpeg_names})
     endforeach()
-    ffmpeg_apply_user_options(${_ffmpeg_options} ${_ffmpeg_have} ${_ffmpeg_threads} ${_ffmpeg_config} asm autodetect pic)
+    ffmpeg_apply_user_options(${_ffmpeg_options} ${_ffmpeg_have} ${_ffmpeg_threads} ${_ffmpeg_config} ${_ffmpeg_components} ${_ffmpeg_groups} everything asm autodetect pic)
     _ffmpeg_configure_defaults()
+    _ffmpeg_configure_components()
 
     ffmpeg_enabled(_ffmpeg_asm asm)
     if(NOT _ffmpeg_asm)
@@ -795,5 +848,7 @@ macro(ffmpeg_configure)
     ffmpeg_get_list(_ffmpeg_config CONFIG_LIST)
     ffmpeg_get_list(_ffmpeg_extra CONFIG_EXTRA)
     ffmpeg_get_list(_ffmpeg_have HAVE_LIST)
-    ffmpeg_check_deps(${_ffmpeg_config} ${_ffmpeg_extra} ${_ffmpeg_have})
+    _ffmpeg_configure_library_components()
+    ffmpeg_get_list(_ffmpeg_components ALL_COMPONENTS)
+    ffmpeg_check_deps(${_ffmpeg_config} ${_ffmpeg_extra} ${_ffmpeg_have} ${_ffmpeg_components})
 endmacro()

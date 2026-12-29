@@ -70,7 +70,7 @@ function(_ffmpeg_objects_to_sources OUT DIR)
                 set(found TRUE)
                 if(extension STREQUAL "asm")
                     set_source_files_properties("${base}.asm" PROPERTIES
-                        OBJECT_DEPENDS "${FFMPEG_BINARY_DIR}/config.asm"
+                        OBJECT_DEPENDS "${FFMPEG_BINARY_DIR}/config.asm;${FFMPEG_BINARY_DIR}/config_components.asm"
                     )
                 elseif(extension STREQUAL "rc")
                     enable_language(RC)
@@ -316,7 +316,21 @@ function(ffmpeg_add_library NAME)
     _ffmpeg_objects_to_sources(sources "${dir}" ${objects})
     _ffmpeg_objects_to_sources(static_sources "${dir}" ${static_objects})
     _ffmpeg_read_version(version ${NAME})
-    ffmpeg_get_extralibs(libraries ${NAME})
+    # Components have their own dependencies on top of those of the library.
+    set(components "")
+    string(TOUPPER "${NAME}_COMPONENTS_LIST" list)
+    get_property(known GLOBAL PROPERTY "FFMPEG_LIST_${list}" SET)
+    if(known)
+        ffmpeg_get_list(all ${list})
+        foreach(component IN LISTS all)
+            ffmpeg_enabled(enabled ${component})
+            if(enabled)
+                list(APPEND components ${component})
+            endif()
+        endforeach()
+    endif()
+    ffmpeg_get_extralibs(libraries ${NAME} ${components})
+
 
     # Other libraries of FFmpeg that this one uses.
     set(dependencies "")
