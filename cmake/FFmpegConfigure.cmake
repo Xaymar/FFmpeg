@@ -737,7 +737,16 @@ macro(ffmpeg_configure)
                     string(APPEND CMAKE_ASM_FLAGS " --target=arm64-pc-windows-msvc")
                 endif()
             endif()
-            enable_language(ASM)
+            if(CMAKE_C_COMPILER_ID STREQUAL "MSVC")
+                # CMake would set up clang-cl for MinGW otherwise, which breaks
+                # linking for all other languages as well.
+                set(_ffmpeg_simulate_id "${CMAKE_C_SIMULATE_ID}")
+                set(CMAKE_C_SIMULATE_ID "MSVC")
+                enable_language(ASM)
+                set(CMAKE_C_SIMULATE_ID "${_ffmpeg_simulate_id}")
+            else()
+                enable_language(ASM)
+            endif()
         endif()
     endif()
 
