@@ -102,7 +102,7 @@ function(_ffmpeg_configure_defaults)
     ffmpeg_enable_weak(${names})
 
     # The libraries that this build already supports.
-    ffmpeg_enable_weak(avutil avcodec)
+    ffmpeg_enable_weak(avutil avcodec swresample)
     ffmpeg_get_list(names LIBRARY_LIST)
     ffmpeg_get_list(programs PROGRAM_LIST)
     foreach(name IN LISTS names programs)
