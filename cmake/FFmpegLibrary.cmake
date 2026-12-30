@@ -232,6 +232,53 @@ function(_ffmpeg_library_usage TARGET)
     )
 endfunction()
 
+# Moves the debug information of a shared library into a file of its own, in the
+# format and place where the debuggers of the system expect it.
+function(_ffmpeg_separate_debug TARGET NAME MAJOR)
+    if(WIN32)
+        # The linker already writes a PDB file. Debuggers search for it next to
+        # the library, so there is no need to store the path of the build.
+        if(MSVC)
+            target_link_options(${TARGET} PRIVATE "LINKER:/PDBALTPATH:%_PDB%")
+        endif()
+        install(FILES "$<TARGET_FILE_DIR:${TARGET}>/${NAME}-${MAJOR}.pdb"
+            DESTINATION "${CMAKE_INSTALL_BINDIR}"
+        )
+        return()
+    endif()
+
+    set(output "${CMAKE_CURRENT_BINARY_DIR}/debug")
+    if(APPLE)
+        find_program(FFMPEG_DSYMUTIL NAMES dsymutil REQUIRED)
+        mark_as_advanced(FFMPEG_DSYMUTIL)
+        set(tool "-DDSYMUTIL=${FFMPEG_DSYMUTIL}")
+    else()
+        target_link_options(${TARGET} PRIVATE "LINKER:--build-id=sha1")
+        set(tool "-DOBJCOPY=${CMAKE_OBJCOPY}")
+    endif()
+    if(FFMPEG_FRAMEWORKS)
+        set(name "lib${NAME}.framework")
+        set(destination "${FFMPEG_INSTALL_FRAMEWORKDIR}")
+    else()
+        set(name "$<TARGET_FILE_NAME:${TARGET}>")
+        set(destination "${CMAKE_INSTALL_LIBDIR}")
+    endif()
+    add_custom_command(TARGET ${TARGET} POST_BUILD
+        COMMAND "${CMAKE_COMMAND}"
+            "-DLIBRARY=$<TARGET_FILE:${TARGET}>" "-DNAME=${name}" "-DOUTPUT=${output}"
+            "-DSTRIP=${CMAKE_STRIP}" "${tool}"
+            -P "${FFMPEG_SOURCE_DIR}/cmake/scripts/SeparateDebug.cmake"
+        COMMENT "Separating the debug information of lib${NAME}"
+        VERBATIM
+    )
+    if(APPLE)
+        install(DIRECTORY "${output}/${name}.dSYM" DESTINATION "${destination}")
+    else()
+        # Found relative to the library, no matter where that is.
+        install(FILES "${output}/${name}.debug" DESTINATION "${destination}/.debug")
+    endif()
+endfunction()
+
 # Writes the pkg-config file, see ffbuild/pkgconfig_generate.sh.
 function(_ffmpeg_write_pkgconfig NAME DESCRIPTION VERSION REQUIRES)
     set(libs "")
@@ -519,6 +566,9 @@ function(ffmpeg_add_library NAME)
         endif()
         _ffmpeg_export_symbols(${NAME}-shared ${NAME} ${version_MAJOR})
         _ffmpeg_library_usage(${NAME}-shared)
+        if(FFMPEG_SEPARATE_DEBUG)
+            _ffmpeg_separate_debug(${NAME}-shared ${NAME} ${version_MAJOR})
+        endif()
         add_library(FFmpeg::${NAME}-shared ALIAS ${NAME}-shared)
         add_library(FFmpeg::${NAME} ALIAS ${NAME}-shared)
     else()

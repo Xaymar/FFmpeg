@@ -33,6 +33,7 @@ if(FFMPEG_IS_TOP_LEVEL AND NOT FFMPEG_MULTI_CONFIG AND NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE "RelWithDebInfo" CACHE STRING "Type of the build" FORCE)
 endif()
 
+option(FFMPEG_SEPARATE_DEBUG "Move the debug information of the shared libraries to separate files, and install these" OFF)
 option(FFMPEG_FRAMEWORKS "Build the shared libraries as frameworks (macOS only)" OFF)
 if(FFMPEG_FRAMEWORKS AND NOT APPLE)
     message(FATAL_ERROR "FFMPEG_FRAMEWORKS is only supported on macOS.")
