@@ -24,19 +24,24 @@ set(found FALSE)
 math(EXPR last "${CMAKE_ARGC} - 1")
 foreach(index RANGE ${last})
     if(found)
-        list(APPEND command "${CMAKE_ARGV${index}}")
+        # Quoted, as lists can not be used for empty arguments.
+        set(argument "${CMAKE_ARGV${index}}")
+        if("${argument}" STREQUAL "\"\"")
+            set(argument "")
+        endif()
+        string(APPEND command " [==[${argument}]==]")
     elseif("${CMAKE_ARGV${index}}" STREQUAL "--")
         set(found TRUE)
     endif()
 endforeach()
 
 set(ENV{LC_ALL} C)
-execute_process(
+cmake_language(EVAL CODE "execute_process(
     COMMAND ${command}
-    OUTPUT_FILE "${OUTPUT}"
+    OUTPUT_FILE [==[${OUTPUT}]==]
     ERROR_VARIABLE errors
     RESULT_VARIABLE result
-)
+)")
 if(NOT result EQUAL 0)
     message(FATAL_ERROR "The test failed with '${result}':\n${errors}")
 endif()

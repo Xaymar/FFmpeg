@@ -304,6 +304,8 @@ function(_ffmpeg_add_fate NAME)
                 # Depends on something that is disabled.
                 continue()
             endif()
+            # RunFate.cmake turns these back into empty arguments.
+            string(REGEX REPLACE "(^| )\"\"" "\\1\\\\\"\\\\\"" arguments "${arguments}")
             separate_arguments(arguments UNIX_COMMAND "${arguments}")
             set(command ${CMAKE_CROSSCOMPILING_EMULATOR} "$<TARGET_FILE:${target}>" ${arguments})
         else()
