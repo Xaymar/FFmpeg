@@ -9,6 +9,9 @@ on:
       - "configure"
       - "libavcodec/**"
       - "libavutil/**"
+      - "libswresample/**"
+      - "tests/fate/**"
+      - "tests/Makefile"
   workflow_dispatch:
 
 concurrency:
