@@ -1,8 +1,9 @@
 name: CMake
 
 on:
-  pull_request:
-    paths:
+  push:
+    branches: [root]
+    paths: &paths
       - ".github/workflows/cmake.yml"
       - "**/CMakeLists.txt"
       - "cmake/**"
@@ -10,6 +11,8 @@ on:
       - "lib*/**"
       - "tests/fate/**"
       - "tests/Makefile"
+  pull_request:
+    paths: *paths
   workflow_dispatch:
 
 concurrency:
@@ -29,27 +32,30 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # Those with a package are what users get, so they are tested in the same
+        # configuration: shared libraries with separate debug information.
         include:
-          - { name: "Linux x86-64, Clang", os: ubuntu-24.04, cc: clang }
-          - { name: "Linux arm64, Clang", os: ubuntu-24.04-arm, cc: clang }
+          - { name: "Linux x86-64, Clang", os: ubuntu-24.04, cc: clang, package: linux-x86_64 }
+          - { name: "Linux arm64, Clang", os: ubuntu-24.04-arm, cc: clang, package: linux-arm64 }
           - { name: "Linux x86-64, GCC", os: ubuntu-24.04, cc: gcc, optional: true }
           - { name: "Linux arm64, GCC", os: ubuntu-24.04-arm, cc: gcc, optional: true }
-          - { name: "macOS arm64, AppleClang", os: macos-15, cc: clang }
-          - { name: "macOS x86-64, AppleClang", os: macos-15-intel, cc: clang }
-          - { name: "Windows x86-64, clang-cl", os: windows-2025, cc: clang-cl, msvc: x64 }
-          - { name: "Windows arm64, clang-cl", os: windows-11-arm, cc: clang-cl, msvc: arm64 }
+          - { name: "macOS arm64, AppleClang", os: macos-15, cc: clang, package: macos-arm64 }
+          - { name: "macOS x86-64, AppleClang", os: macos-15-intel, cc: clang, package: macos-x86_64 }
+          - { name: "Windows x86-64, clang-cl", os: windows-2025, cc: clang-cl, msvc: x64, package: windows-x86_64 }
+          - { name: "Windows arm64, clang-cl", os: windows-11-arm, cc: clang-cl, msvc: arm64, package: windows-arm64 }
           - { name: "Windows x86-64, MSVC", os: windows-2025, cc: cl, msvc: x64, optional: true }
           - { name: "Windows arm64, MSVC", os: windows-11-arm, cc: cl, msvc: arm64, optional: true }
           - { name: "Windows x86-64, llvm-mingw", os: windows-2025, cc: x86_64-w64-mingw32-clang, mingw: x86_64 }
           - { name: "Windows arm64, llvm-mingw", os: windows-11-arm, cc: aarch64-w64-mingw32-clang, mingw: aarch64 }
     env:
       LLVM_MINGW: "20261215"
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
     steps:
       - uses: actions/checkout@v7
 
       - name: Install tools (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang nasm ninja-build
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang gdb llvm nasm ninja-build
 
       - name: Install tools (macOS)
         if: runner.os == 'macOS'
@@ -87,7 +93,11 @@ jobs:
           "PATH=$vs\VC\Tools\Llvm\$llvm\bin;$($vars["PATH"])" >> $env:GITHUB_ENV
 
       - name: Configure
-        run: cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=${{ matrix.cc }} -DENABLE_SHARED=ON -DENABLE_STATIC=ON -DENABLE_VULKAN=ON --log-level=VERBOSE
+        run: >-
+          cmake -G Ninja -B build -DCMAKE_C_COMPILER=${{ matrix.cc }} -DENABLE_SHARED=ON -DENABLE_VULKAN=ON --log-level=VERBOSE
+          ${{ matrix.package && '-DCMAKE_BUILD_TYPE=RelWithDebInfo -DENABLE_STATIC=OFF -DFFMPEG_SEPARATE_DEBUG=ON' || '-DCMAKE_BUILD_TYPE=Release -DENABLE_STATIC=ON' }}
+          ${{ runner.os == 'Linux' && '-DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBDIR=lib' || '' }}
+          ${{ runner.os == 'macOS' && '-DFFMPEG_FRAMEWORKS=ON' || '' }}
 
       - name: Build
         run: cmake --build build
@@ -98,7 +108,117 @@ jobs:
       - name: Install
         run: cmake --install build --prefix install
 
+      - name: Create the archives
+        if: matrix.package
+        run: cpack --config build/CPackConfig.cmake -B packages
+
+      # Only changes where the files are installed to, nothing is built again.
+      - name: Create the Debian packages
+        if: matrix.package && runner.os == 'Linux'
+        run: |
+          cmake -B build -DCPACK_GENERATOR=DEB -DCMAKE_INSTALL_LIBDIR="lib/$(dpkg-architecture -qDEB_HOST_MULTIARCH)"
+          cpack --config build/CPackConfig.cmake -B packages
+
+      - name: Test the archives (Linux)
+        if: matrix.package && runner.os == 'Linux'
+        run: |
+          mkdir extracted
+          for file in packages/*.tar.xz; do tar -xf "$file" -C extracted --strip-components=1; done
+          cmake -G Ninja -B test-archive -DCMAKE_C_COMPILER=${{ matrix.cc }} -DCMAKE_PREFIX_PATH="$PWD/extracted" cmake/tests/package
+          cmake --build test-archive
+          ctest --test-dir test-archive --verbose
+          gdb -nx -batch -ex "break avcodec_open2" -ex run -ex backtrace test-archive/package-test | tee gdb.log
+          grep "at .*avcodec\.c:[0-9]" gdb.log
+
+      - name: Test the Debian packages
+        if: matrix.package && runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y --no-install-recommends ./packages/*.deb
+          cmake -G Ninja -B test-deb -DCMAKE_C_COMPILER=${{ matrix.cc }} cmake/tests/package
+          cmake --build test-deb
+          ctest --test-dir test-deb --verbose
+          ldd test-deb/package-test | grep "/lib/.*-linux-gnu/libavcodec"
+          pkg-config --modversion libavcodec
+          gdb -nx -batch -ex "break avcodec_open2" -ex run -ex backtrace test-deb/package-test | tee gdb.log
+          grep "at .*avcodec\.c:[0-9]" gdb.log
+
+      - name: Test the archives (Windows)
+        if: matrix.package && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          foreach ($file in Get-ChildItem packages/*.zip) { Expand-Archive $file extracted -Force }
+          $prefix = (Get-ChildItem extracted)[0].FullName
+          cmake -G Ninja -B test-archive -DCMAKE_BUILD_TYPE=Release "-DCMAKE_C_COMPILER=${{ matrix.cc }}" "-DCMAKE_PREFIX_PATH=$prefix" cmake/tests/package
+          cmake --build test-archive
+          # Also fails if there is no PDB file for the libraries.
+          ctest --test-dir test-archive --verbose
+
+      # The packages for macOS are not complete before they are merged.
+      - uses: actions/upload-artifact@v7
+        if: matrix.package
+        with:
+          name: ${{ runner.os == 'macOS' && 'partial' || 'ffmpeg' }}-${{ matrix.package }}
+          path: |
+            packages/*.zip
+            packages/*.tar.xz
+            packages/*.deb
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: ${{ runner.os == 'macOS' && 1 || 90 }}
+
       - name: Log of the failed checks
         if: failure()
         shell: bash
         run: cat build/CMakeFiles/FFmpegChecks/failed.log || true
+
+  macos:
+    name: macOS universal frameworks
+    needs: build
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: partial-macos-*
+          merge-multiple: true
+          path: partial
+
+      - name: Merge the architectures
+        run: |
+          mkdir packages
+          for file in partial/*.tar.xz; do tar -xf "$file" -C partial; done
+          arm64=$(cd partial && ls -d *-macos-arm64)
+          name="${arm64%-arm64}-universal"
+          cmake "-DINPUTS=partial/$arm64,partial/${arm64%-arm64}-x86_64" "-DOUTPUT=$name" -P cmake/scripts/MergeUniversal.cmake
+          tar -cJf "packages/$name.tar.xz" --exclude "*.dSYM" "$name"
+          find "$name" -name "*.dSYM" -prune -print | tar -cJf "packages/$name-debug.tar.xz" -T -
+
+      - name: Test the frameworks
+        run: |
+          mkdir extracted
+          for file in packages/*.tar.xz; do tar -xf "$file" -C extracted --strip-components=1; done
+          cmake -B test-archive -DCMAKE_PREFIX_PATH="$PWD/extracted" cmake/tests/package
+          cmake --build test-archive
+          ctest --test-dir test-archive --verbose
+          cd extracted/Frameworks
+          for framework in *.framework; do
+            codesign --verify --strict --verbose "$framework"
+            lipo "$framework/${framework%.framework}" -verify_arch x86_64 arm64
+            # The debug information has to belong to exactly this binary.
+            diff <(dwarfdump --uuid "$framework/${framework%.framework}" | cut -d " " -f 2,3 | sort) \
+                 <(dwarfdump --uuid "$framework.dSYM" | cut -d " " -f 2,3 | sort)
+          done
+          for arch in x86_64 arm64; do
+            lldb --batch --arch $arch -o "image lookup --verbose --name avcodec_open2" libavcodec.framework/libavcodec | tee lldb.log
+            grep "LineEntry: .*avcodec\.c:[0-9]" lldb.log
+          done
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ffmpeg-macos-universal
+          path: packages/*
+          if-no-files-found: error
+          compression-level: 0
