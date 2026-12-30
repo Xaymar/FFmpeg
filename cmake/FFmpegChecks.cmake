@@ -30,6 +30,10 @@ function(ffmpeg_try OUT KIND SOURCE)
     if(NOT ARG_EXT)
         set(ARG_EXT "c")
     endif()
+    if(APPLE AND ARG_EXT MATCHES "^(c|m)$")
+        # Anything newer than the deployment target is not available.
+        list(PREPEND ARG_OPTIONS -Werror=partial-availability)
+    endif()
 
     string(SHA256 hash "${KIND}|${ARG_EXT}|${SOURCE}|${ARG_DEFINITIONS}|${ARG_LIBRARIES}|${ARG_OPTIONS}|${FFMPEG_DEFINITIONS}|${CMAKE_C_FLAGS}")
     string(SUBSTRING "${hash}" 0 24 hash)
