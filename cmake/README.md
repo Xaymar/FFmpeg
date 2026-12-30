@@ -1,6 +1,6 @@
 # Building FFmpeg with CMake
 
-An alternative to `configure` and `make` that builds natively on every platform, without a POSIX shell. This is a work in progress: only **libavutil** and **libavcodec** are available so far. External libraries for codecs, such as zlib, are not supported yet, so the codecs that need one (PNG, among others) are not built.
+An alternative to `configure` and `make` that builds natively on every platform, without a POSIX shell. This is a work in progress: only **libavutil**, **libswresample** and **libavcodec** are available so far. External libraries for codecs, such as zlib, are not supported yet, so the codecs that need one (PNG, among others) are not built.
 
 ```sh
 cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Release
@@ -67,5 +67,6 @@ Everything that changes often upstream is read from the existing files, instead 
 | `FFmpegChecks.cmake` | The individual kinds of checks. Failed ones are logged to `CMakeFiles/FFmpegChecks/failed.log`. |
 | `FFmpegDependencies.cmake` | External libraries. |
 | `FFmpegConfigHeaders.cmake` | Writes `config.h`, `config_components.h`, their assembly variants, the lists of components, `avconfig.h` and `ffversion.h`. |
-| `FFmpegMakefile.cmake` | Reads the object files, headers and tests from the Makefiles. |
+| `FFmpegMakefile.cmake` | Reads the object files, headers and test programs from the Makefiles. |
+| `FFmpegFate.cmake` | Evaluates `tests/fate/*.mak`, to run those tests that need neither the programs nor the samples. |
 | `FFmpegLibrary.cmake` | Turns all of that into targets, tests and installation rules. |
