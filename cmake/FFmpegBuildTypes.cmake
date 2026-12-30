@@ -28,8 +28,26 @@ if(MSVC)
     string(REGEX REPLACE "[-/]RTC[1csu]+" "" CMAKE_C_FLAGS_DEBUG "${CMAKE_C_FLAGS_DEBUG}")
     string(REGEX REPLACE "[-/]Od" "" CMAKE_C_FLAGS_DEBUG "${CMAKE_C_FLAGS_DEBUG}")
     string(APPEND CMAKE_C_FLAGS_DEBUG " /O1")
+    # The same code as in release builds, instead of less inlining and unused
+    # functions being kept.
+    string(REGEX REPLACE "[-/]Ob1" "/Ob2" CMAKE_C_FLAGS_RELWITHDEBINFO "${CMAKE_C_FLAGS_RELWITHDEBINFO}")
+    foreach(kind IN ITEMS EXE SHARED)
+        string(REGEX REPLACE "[-/]INCREMENTAL(:[A-Z]+)?" "" CMAKE_${kind}_LINKER_FLAGS_RELWITHDEBINFO "${CMAKE_${kind}_LINKER_FLAGS_RELWITHDEBINFO}")
+        string(APPEND CMAKE_${kind}_LINKER_FLAGS_RELWITHDEBINFO " /INCREMENTAL:NO /OPT:REF /OPT:ICF")
+    endforeach()
 else()
     string(APPEND CMAKE_C_FLAGS_DEBUG " -O1")
     # Upstream uses -O3 for everything but debug builds.
     string(REPLACE "-O2" "-O3" CMAKE_C_FLAGS_RELWITHDEBINFO "${CMAKE_C_FLAGS_RELWITHDEBINFO}")
+endif()
+
+# LLVM can write PDB files for MinGW as well, which is what Windows debuggers use.
+if(MINGW AND CMAKE_C_COMPILER_ID STREQUAL "Clang")
+    foreach(type IN ITEMS DEBUG RELWITHDEBINFO)
+        string(APPEND CMAKE_C_FLAGS_${type} " -gcodeview")
+        foreach(kind IN ITEMS EXE SHARED)
+            # Without a name, it is the one of the output with another extension.
+            string(APPEND CMAKE_${kind}_LINKER_FLAGS_${type} " -Wl,--pdb=")
+        endforeach()
+    endforeach()
 endif()

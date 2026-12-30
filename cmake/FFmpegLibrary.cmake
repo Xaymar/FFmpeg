@@ -46,6 +46,13 @@ function(ffmpeg_target_defaults TARGET)
     endforeach()
 
     if(FFMPEG_ARCH STREQUAL "x86")
+        # CMake has no default flags for the build types of nasm.
+        if(WIN32)
+            set(debug -gcv8)
+        else()
+            set(debug -g)
+        endif()
+        target_compile_options(${TARGET} PRIVATE "$<$<AND:${nasm},$<CONFIG:Debug,RelWithDebInfo>>:${debug}>")
         if(FFMPEG_EXTERN_PREFIX)
             target_compile_definitions(${TARGET} PRIVATE "$<${nasm}:PREFIX>")
         endif()
