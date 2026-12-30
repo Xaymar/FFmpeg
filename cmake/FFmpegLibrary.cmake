@@ -280,12 +280,20 @@ endfunction()
 
 # Adds the tests from tests/fate that run the programs of a library.
 function(_ffmpeg_add_fate NAME)
-    set(files "lib${NAME}.mak" ${ARGN})
+    set(files ${ARGN})
+    if(EXISTS "${FFMPEG_SOURCE_DIR}/tests/fate/lib${NAME}.mak")
+        list(PREPEND files "lib${NAME}.mak")
+    endif()
     ffmpeg_fate_load(tests ${files})
     set(outputs "${FFMPEG_BINARY_DIR}/tests/data/fate")
 
     set(added "")
     foreach(test IN LISTS tests)
+        ffmpeg_fate_get_raw(command ${test} CMD)
+        if(NOT command MATCHES "^(run|cat|\\$)")
+            # Most of the tests need the ffmpeg program, skip these early.
+            continue()
+        endif()
         ffmpeg_fate_get(command ${test} CMD)
         string(REGEX REPLACE "^fate-" "" name "${test}")
 
@@ -349,9 +357,10 @@ function(_ffmpeg_add_fate NAME)
     endforeach()
 endfunction()
 
-# ffmpeg_add_library(<name>)
+# ffmpeg_add_library(<name> [<file>...])
 # Creates the targets <name>-static and/or <name>-shared, and FFmpeg::<name> as
 # an alias for the preferred one of these. Shared libraries take precedence.
+# The files are those in tests/fate with tests for it, next to lib<name>.mak.
 function(ffmpeg_add_library NAME)
     set(dir "${FFMPEG_SOURCE_DIR}/lib${NAME}")
 
@@ -500,6 +509,6 @@ function(ffmpeg_add_library NAME)
                 RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/tests"
             )
         endforeach()
-        _ffmpeg_add_fate(${NAME})
+        _ffmpeg_add_fate(${NAME} ${ARGN})
     endif()
 endfunction()
