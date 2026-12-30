@@ -75,6 +75,15 @@ function(_ffmpeg_objects_to_sources OUT DIR)
     foreach(object IN LISTS ARGN)
         string(REGEX REPLACE "\\.o$" "" base "${DIR}/${object}")
         set(found FALSE)
+        if(object MATCHES "\\.gen\\.o$")
+            # Written by a program, see ffmpeg_add_generated_source().
+            string(REGEX REPLACE "\\.o$" "" name "${object}")
+            get_property(extension GLOBAL PROPERTY "FFMPEG_GENERATED_${DIR}/${name}")
+            if(NOT "${extension}" STREQUAL "")
+                list(APPEND result "${CMAKE_CURRENT_BINARY_DIR}/${name}.${extension}")
+                continue()
+            endif()
+        endif()
         foreach(extension IN ITEMS c asm S m cpp rc)
             if(EXISTS "${base}.${extension}")
                 list(APPEND result "${base}.${extension}")
@@ -94,6 +103,31 @@ function(_ffmpeg_objects_to_sources OUT DIR)
         endif()
     endforeach()
     set(${OUT} "${result}" PARENT_SCOPE)
+endfunction()
+
+# ffmpeg_add_generated_source(<name> <source> <program source>)
+# Writes a source file with the output of a program that is part of a library,
+# such as "$(SUBDIR)a.gen.S: $(SUBDIR)b$(HOSTEXESUF)" in the Makefiles. Has to
+# be called before ffmpeg_add_library().
+function(ffmpeg_add_generated_source NAME SOURCE PROGRAM)
+    get_filename_component(target "${PROGRAM}" NAME_WE)
+    set(target "${NAME}-${target}")
+    if(NOT TARGET ${target})
+        add_executable(${target} "${FFMPEG_SOURCE_DIR}/lib${NAME}/${PROGRAM}")
+        ffmpeg_target_defaults(${target})
+    endif()
+    set(output "${CMAKE_CURRENT_BINARY_DIR}/${SOURCE}")
+    get_filename_component(directory "${output}" DIRECTORY)
+    file(MAKE_DIRECTORY "${directory}")
+    add_custom_command(
+        OUTPUT "${output}"
+        COMMAND ${target} > "${output}"
+        DEPENDS ${target}
+        COMMENT "Generating lib${NAME}/${SOURCE}"
+        VERBATIM
+    )
+    string(REGEX MATCH "^(.*)\\.([A-Za-z]+)$" _ "${SOURCE}")
+    set_property(GLOBAL PROPERTY "FFMPEG_GENERATED_${FFMPEG_SOURCE_DIR}/lib${NAME}/${CMAKE_MATCH_1}" "${CMAKE_MATCH_2}")
 endfunction()
 
 # Reads the version of a library from its headers.
@@ -339,6 +373,9 @@ function(ffmpeg_add_library NAME)
     ffmpeg_make_list(MK shared_objects SHLIBOBJS)
     ffmpeg_make_list(MK headers HEADERS)
     ffmpeg_make_list(MK tests TESTPROGS)
+    list(TRANSFORM tests PREPEND "tests/")
+    ffmpeg_make_list(MK development DEVPROGS)
+    list(APPEND tests ${development})
     _ffmpeg_objects_to_sources(sources "${dir}" ${objects})
     _ffmpeg_objects_to_sources(static_sources "${dir}" ${static_objects})
     _ffmpeg_read_version(version ${NAME})
@@ -450,9 +487,10 @@ function(ffmpeg_add_library NAME)
     _ffmpeg_write_pkgconfig(${NAME} "${MK_DESC}" "${version}" "${requires}" ${libraries})
 
     if(FFMPEG_TESTS)
-        foreach(test IN LISTS tests)
+        foreach(path IN LISTS tests)
+            get_filename_component(test "${path}" NAME)
             set(target "${NAME}-test-${test}")
-            add_executable(${target} "${dir}/tests/${test}.c")
+            add_executable(${target} "${dir}/${path}.c")
             ffmpeg_target_defaults(${target})
             target_link_libraries(${target} PRIVATE ${NAME}-static)
             set_target_properties(${target} PROPERTIES
