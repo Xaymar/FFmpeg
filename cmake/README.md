@@ -1,6 +1,6 @@
 # Building FFmpeg with CMake
 
-An alternative to `configure` and `make` that builds natively on every platform, without a POSIX shell. This is a work in progress: only **libavutil**, **libswresample**, **libswscale**, **libavcodec**, **libavformat** and **libavfilter** are available so far. External libraries for codecs, such as zlib, are not supported yet, so the codecs that need one (PNG, among others) are not built.
+An alternative to `configure` and `make` that builds natively on every platform, without a POSIX shell. All of the libraries are available, but the programs (`ffmpeg`, `ffprobe` and `ffplay`) are not yet. External libraries for codecs, such as zlib, are not supported yet, so the codecs that need one (PNG, among others) are not built.
 
 ```sh
 cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Release
@@ -39,12 +39,12 @@ Features are controlled with `ENABLE_<NAME>` and `DISABLE_<NAME>`, using the nam
 
 ### Codecs, formats, filters and other components
 
-All codecs, parsers, bitstream filters, hardware accelerators, muxers, demuxers, protocols and filters are enabled by default. They can be selected with the same names as in `configure`:
+All codecs, parsers, bitstream filters, hardware accelerators, muxers, demuxers, protocols, filters and devices are enabled by default. They can be selected with the same names as in `configure`:
 
 | Option | `configure` |
 | ------ | ----------- |
 | `DISABLE_EVERYTHING` | `--disable-everything` |
-| `DISABLE_DECODERS`, `DISABLE_ENCODERS`, `DISABLE_PARSERS`, `DISABLE_BSFS`, `DISABLE_HWACCELS`, `DISABLE_MUXERS`, `DISABLE_DEMUXERS`, `DISABLE_PROTOCOLS`, `DISABLE_FILTERS` | `--disable-decoders`, ... |
+| `DISABLE_DECODERS`, `DISABLE_ENCODERS`, `DISABLE_PARSERS`, `DISABLE_BSFS`, `DISABLE_HWACCELS`, `DISABLE_MUXERS`, `DISABLE_DEMUXERS`, `DISABLE_PROTOCOLS`, `DISABLE_FILTERS`, `DISABLE_INDEVS`, `DISABLE_OUTDEVS` | `--disable-decoders`, ... |
 | `ENABLE_H264_DECODER`, `DISABLE_AAC_ENCODER`, ... | `--enable-decoder=h264`, `--disable-encoder=aac` |
 
 For example, `-DDISABLE_EVERYTHING=ON -DENABLE_H264_DECODER=ON -DENABLE_H264_PARSER=ON` builds only what is needed to decode H.264. Wildcards are not supported.
@@ -52,6 +52,7 @@ For example, `-DDISABLE_EVERYTHING=ON -DENABLE_H264_DECODER=ON -DENABLE_H264_PAR
 Not supported yet:
 
 - Hardcoded tables.
+- Devices that need an external library, such as ALSA, PulseAudio and X11.
 - The Vulkan codecs and filters, which need a shader compiler. Also the filters for OpenCL, CUDA and Metal.
 - The `gfxcapture` filter, which would need a C++ runtime. `ddagrab` is available to capture the screen on Windows.
 
