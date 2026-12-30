@@ -10,6 +10,7 @@ on:
       - "libavcodec/**"
       - "libavutil/**"
       - "libswresample/**"
+      - "libswscale/**"
       - "tests/fate/**"
       - "tests/Makefile"
   workflow_dispatch:
