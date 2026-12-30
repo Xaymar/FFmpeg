@@ -67,7 +67,7 @@ endfunction()
 macro(ffmpeg_configure_dependencies)
     # Part of the system, with checks in FFmpegConfigure.cmake.
     set(_ffmpeg_system
-        appkit audiotoolbox coreimage d3d11va d3d12va dxva2 iconv
+        appkit audiotoolbox avfoundation coreimage d3d11va d3d12va dxva2 iconv
         mediafoundation schannel securetransport videotoolbox
     )
 

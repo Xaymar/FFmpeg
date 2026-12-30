@@ -174,6 +174,8 @@ ${year}
     _ffmpeg_write_component_list(libavcodec/parser_list.c FFCodecParser parser_list PARSER_LIST)
     _ffmpeg_write_component_list(libavcodec/bsf_list.c FFBitStreamFilter bitstream_filters BSF_LIST source_bsf sink_bsf)
     _ffmpeg_write_component_list(libavfilter/filter_list.c FFFilter filter_list FILTER_LIST asrc_abuffer vsrc_buffer asink_abuffer vsink_buffer)
+    _ffmpeg_write_component_list(libavdevice/indev_list.c FFInputFormat indev_list INDEV_LIST)
+    _ffmpeg_write_component_list(libavdevice/outdev_list.c FFOutputFormat outdev_list OUTDEV_LIST)
     _ffmpeg_write_component_list(libavformat/demuxer_list.c FFInputFormat demuxer_list DEMUXER_LIST)
     _ffmpeg_write_component_list(libavformat/muxer_list.c FFOutputFormat muxer_list MUXER_LIST)
     _ffmpeg_write_component_list(libavformat/protocol_list.c URLProtocol url_protocols PROTOCOL_LIST)

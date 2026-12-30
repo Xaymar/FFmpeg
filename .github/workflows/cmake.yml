@@ -7,12 +7,7 @@ on:
       - "**/CMakeLists.txt"
       - "cmake/**"
       - "configure"
-      - "libavcodec/**"
-      - "libavfilter/**"
-      - "libavformat/**"
-      - "libavutil/**"
-      - "libswresample/**"
-      - "libswscale/**"
+      - "lib*/**"
       - "tests/fate/**"
       - "tests/Makefile"
   workflow_dispatch:
