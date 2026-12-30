@@ -157,6 +157,9 @@ ${year}
     _ffmpeg_write_component_list(libavcodec/codec_list.c FFCodec codec_list CODEC_LIST)
     _ffmpeg_write_component_list(libavcodec/parser_list.c FFCodecParser parser_list PARSER_LIST)
     _ffmpeg_write_component_list(libavcodec/bsf_list.c FFBitStreamFilter bitstream_filters BSF_LIST source_bsf sink_bsf)
+    _ffmpeg_write_component_list(libavformat/demuxer_list.c FFInputFormat demuxer_list DEMUXER_LIST)
+    _ffmpeg_write_component_list(libavformat/muxer_list.c FFOutputFormat muxer_list MUXER_LIST)
+    _ffmpeg_write_component_list(libavformat/protocol_list.c URLProtocol url_protocols PROTOCOL_LIST)
 
     # Public part of the configuration.
     set(header "/* ${notice} */\n#ifndef AVUTIL_AVCONFIG_H\n#define AVUTIL_AVCONFIG_H\n")

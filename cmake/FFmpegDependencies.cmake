@@ -66,7 +66,7 @@ endfunction()
 # a function _ffmpeg_dependency_<name>().
 macro(ffmpeg_configure_dependencies)
     # Part of the system, with checks in FFmpegConfigure.cmake.
-    set(_ffmpeg_system audiotoolbox d3d11va d3d12va dxva2 iconv mediafoundation videotoolbox)
+    set(_ffmpeg_system audiotoolbox d3d11va d3d12va dxva2 iconv mediafoundation schannel securetransport videotoolbox)
 
     foreach(_ffmpeg_list IN ITEMS
         EXTERNAL_LIBRARY_LIST EXTERNAL_AUTODETECT_LIBRARY_LIST
