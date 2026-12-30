@@ -46,6 +46,13 @@ function(ffmpeg_target_defaults TARGET)
     endforeach()
 
     if(FFMPEG_ARCH STREQUAL "x86")
+        # CMake has no default flags for the build types of nasm.
+        if(WIN32)
+            set(debug -gcv8)
+        else()
+            set(debug -g)
+        endif()
+        target_compile_options(${TARGET} PRIVATE "$<$<AND:${nasm},$<CONFIG:Debug,RelWithDebInfo>>:${debug}>")
         if(FFMPEG_EXTERN_PREFIX)
             target_compile_definitions(${TARGET} PRIVATE "$<${nasm}:PREFIX>")
         endif()
@@ -204,16 +211,75 @@ function(_ffmpeg_export_symbols TARGET NAME MAJOR)
 endfunction()
 
 function(_ffmpeg_library_usage TARGET)
+    get_target_property(framework ${TARGET} FRAMEWORK)
+    if(framework)
+        # CMake turns this into -F, which finds <libavutil/avutil.h> as well.
+        get_target_property(name ${TARGET} OUTPUT_NAME)
+        set(include "${FFMPEG_INSTALL_FRAMEWORKDIR}/${name}.framework")
+    else()
+        set(include "${CMAKE_INSTALL_INCLUDEDIR}")
+    endif()
     target_include_directories(${TARGET} INTERFACE
         "$<BUILD_INTERFACE:${FFMPEG_BINARY_DIR}>"
         "$<BUILD_INTERFACE:${FFMPEG_SOURCE_DIR}>"
-        "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>"
+        "$<INSTALL_INTERFACE:${include}>"
     )
     install(TARGETS ${TARGET} EXPORT FFmpegTargets
-        RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
-        LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
-        ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+        RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT Runtime
+        LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}" COMPONENT Runtime NAMELINK_COMPONENT Development
+        ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}" COMPONENT Development
+        FRAMEWORK DESTINATION "${FFMPEG_INSTALL_FRAMEWORKDIR}" COMPONENT Runtime
     )
+endfunction()
+
+# Moves the debug information of a shared library into a file of its own, in the
+# format and place where the debuggers of the system expect it.
+function(_ffmpeg_separate_debug TARGET NAME MAJOR)
+    if(WIN32)
+        # The linker already writes a PDB file. Debuggers search for it next to
+        # the library, so there is no need to store the path of the build.
+        if(MSVC)
+            target_link_options(${TARGET} PRIVATE "LINKER:/PDBALTPATH:%_PDB%")
+        endif()
+        install(FILES "$<TARGET_FILE_DIR:${TARGET}>/${NAME}-${MAJOR}.pdb"
+            DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT Debug
+        )
+        return()
+    endif()
+
+    set(output "${CMAKE_CURRENT_BINARY_DIR}/debug")
+    if(APPLE)
+        find_program(FFMPEG_DSYMUTIL NAMES dsymutil REQUIRED)
+        mark_as_advanced(FFMPEG_DSYMUTIL)
+        set(tool "-DDSYMUTIL=${FFMPEG_DSYMUTIL}")
+    else()
+        target_link_options(${TARGET} PRIVATE "LINKER:--build-id=sha1")
+        set(tool "-DOBJCOPY=${CMAKE_OBJCOPY}")
+    endif()
+    if(FFMPEG_FRAMEWORKS)
+        set(name "lib${NAME}.framework")
+        set(destination "${FFMPEG_INSTALL_FRAMEWORKDIR}")
+    else()
+        set(name "$<TARGET_FILE_NAME:${TARGET}>")
+        set(destination "${CMAKE_INSTALL_LIBDIR}")
+    endif()
+    add_custom_command(TARGET ${TARGET} POST_BUILD
+        COMMAND "${CMAKE_COMMAND}"
+            "-DLIBRARY=$<TARGET_FILE:${TARGET}>" "-DNAME=${name}" "-DOUTPUT=${output}"
+            "-DSTRIP=${CMAKE_STRIP}" "${tool}"
+            -P "${FFMPEG_SOURCE_DIR}/cmake/scripts/SeparateDebug.cmake"
+        COMMENT "Separating the debug information of lib${NAME}"
+        VERBATIM
+    )
+    if(APPLE)
+        install(DIRECTORY "${output}/${name}.dSYM" DESTINATION "${destination}" COMPONENT Debug)
+    elseif(CPACK_GENERATOR STREQUAL "DEB")
+        # For libraries that are part of the system.
+        install(DIRECTORY "${output}/build-id/" DESTINATION "lib/debug/.build-id" COMPONENT Debug)
+    else()
+        # Found relative to the library, no matter where that is.
+        install(FILES "${output}/${name}.debug" DESTINATION "${destination}/.debug" COMPONENT Debug)
+    endif()
 endfunction()
 
 # Writes the pkg-config file, see ffbuild/pkgconfig_generate.sh.
@@ -259,6 +325,15 @@ function(_ffmpeg_write_pkgconfig NAME DESCRIPTION VERSION REQUIRES)
         string(REGEX REPLACE "/$" "" prefix "\${pcfiledir}/${prefix}")
     endif()
 
+    set(library "-L\${libdir} -l${NAME}")
+    set(cflags "-I\${includedir}")
+    if(FFMPEG_FRAMEWORKS)
+        set(LIBDIR "\${prefix}/${FFMPEG_INSTALL_FRAMEWORKDIR}")
+        set(INCLUDEDIR "${LIBDIR}")
+        set(library "-F\${libdir} -framework lib${NAME}")
+        set(cflags "-F\${includedir}")
+    endif()
+
     file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/lib${NAME}.pc" CONTENT
 "prefix=${prefix}
 exec_prefix=\${prefix}
@@ -271,11 +346,11 @@ Version: ${VERSION}
 Requires: ${requires}
 Requires.private: ${requires_private}
 Conflicts:
-Libs: -L\${libdir} -l${NAME}${public}
+Libs: ${library}${public}
 Libs.private:${private}
-Cflags: -I\${includedir}
+Cflags: ${cflags}
 " @ONLY)
-    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/lib${NAME}.pc" DESTINATION "${CMAKE_INSTALL_LIBDIR}/pkgconfig")
+    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/lib${NAME}.pc" DESTINATION "${CMAKE_INSTALL_LIBDIR}/pkgconfig" COMPONENT Development)
 endfunction()
 
 # Adds the tests from tests/fate that run the programs of a library.
@@ -467,11 +542,27 @@ function(ffmpeg_add_library NAME)
         else()
             set_target_properties(${NAME}-shared PROPERTIES VERSION "${version}" SOVERSION "${version_MAJOR}")
             if(APPLE)
+                # Finds the other libraries in the same directory.
+                set(origin "@loader_path")
+                if(FFMPEG_FRAMEWORKS)
+                    set(origin "@loader_path/../../..")
+                    # Has to have the same name as the directory in the includes.
+                    set_target_properties(${NAME}-shared PROPERTIES
+                        OUTPUT_NAME "lib${NAME}"
+                        FRAMEWORK ON
+                        FRAMEWORK_VERSION "${version_MAJOR}"
+                        MACOSX_FRAMEWORK_IDENTIFIER "org.ffmpeg.lib${NAME}"
+                        MACOSX_FRAMEWORK_BUNDLE_VERSION "${version}"
+                        MACOSX_FRAMEWORK_SHORT_VERSION_STRING "${version}"
+                    )
+                endif()
                 set_target_properties(${NAME}-shared PROPERTIES
+                    INSTALL_RPATH "${origin}"
                     MACHO_CURRENT_VERSION "${version}"
                     MACHO_COMPATIBILITY_VERSION "${version_MAJOR}"
                 )
             else()
+                set_target_properties(${NAME}-shared PROPERTIES INSTALL_RPATH "\$ORIGIN")
                 target_link_options(${NAME}-shared PRIVATE
                     "LINKER:-Bsymbolic" "LINKER:--as-needed" "LINKER:-z,noexecstack"
                 )
@@ -479,21 +570,32 @@ function(ffmpeg_add_library NAME)
         endif()
         _ffmpeg_export_symbols(${NAME}-shared ${NAME} ${version_MAJOR})
         _ffmpeg_library_usage(${NAME}-shared)
+        if(FFMPEG_SEPARATE_DEBUG)
+            _ffmpeg_separate_debug(${NAME}-shared ${NAME} ${version_MAJOR})
+        endif()
         add_library(FFmpeg::${NAME}-shared ALIAS ${NAME}-shared)
         add_library(FFmpeg::${NAME} ALIAS ${NAME}-shared)
     else()
         add_library(FFmpeg::${NAME} ALIAS ${NAME}-static)
     endif()
 
-    foreach(header IN LISTS headers)
-        install(FILES "${dir}/${header}" DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/lib${NAME}")
-    endforeach()
+    list(TRANSFORM headers PREPEND "${dir}/")
     if(NAME STREQUAL "avutil")
-        install(FILES
+        list(APPEND headers
             "${FFMPEG_BINARY_DIR}/libavutil/avconfig.h"
             "${FFMPEG_BINARY_DIR}/libavutil/ffversion.h"
-            DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/libavutil"
         )
+    endif()
+    if(shared AND FFMPEG_FRAMEWORKS)
+        # With Ninja, headers are only copied before a file of the same target is
+        # compiled, but all of them can be part of the object library.
+        set(source "${CMAKE_CURRENT_BINARY_DIR}/framework.c")
+        _ffmpeg_write_if_different("${source}" "typedef int ffmpeg_framework;\n")
+        target_sources(${NAME}-shared PRIVATE ${headers} "${source}")
+        set_target_properties(${NAME}-shared PROPERTIES PUBLIC_HEADER "${headers}")
+    endif()
+    if(static OR NOT FFMPEG_FRAMEWORKS)
+        install(FILES ${headers} DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/lib${NAME}" COMPONENT Development)
     endif()
     _ffmpeg_write_pkgconfig(${NAME} "${MK_DESC}" "${version}" "${requires}" ${libraries})
 

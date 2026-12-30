@@ -42,6 +42,6 @@ write_basic_package_version_file("${FFMPEG_BINARY_DIR}/FFmpegConfigVersion.cmake
 install(FILES
     "${FFMPEG_BINARY_DIR}/FFmpegConfig.cmake"
     "${FFMPEG_BINARY_DIR}/FFmpegConfigVersion.cmake"
-    DESTINATION "${FFMPEG_PACKAGE_DIR}"
+    DESTINATION "${FFMPEG_PACKAGE_DIR}" COMPONENT Development
 )
-install(EXPORT FFmpegTargets NAMESPACE FFmpeg:: DESTINATION "${FFMPEG_PACKAGE_DIR}")
+install(EXPORT FFmpegTargets NAMESPACE FFmpeg:: DESTINATION "${FFMPEG_PACKAGE_DIR}" COMPONENT Development)

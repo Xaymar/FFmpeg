@@ -33,6 +33,21 @@ if(FFMPEG_IS_TOP_LEVEL AND NOT FFMPEG_MULTI_CONFIG AND NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE "RelWithDebInfo" CACHE STRING "Type of the build" FORCE)
 endif()
 
+option(FFMPEG_SEPARATE_DEBUG "Move the debug information of the shared libraries to separate files, and install these" OFF)
+option(FFMPEG_FRAMEWORKS "Build the shared libraries as frameworks (macOS only)" OFF)
+if(FFMPEG_FRAMEWORKS AND NOT APPLE)
+    message(FATAL_ERROR "FFMPEG_FRAMEWORKS is only supported on macOS.")
+endif()
+set(FFMPEG_INSTALL_FRAMEWORKDIR "Frameworks" CACHE STRING "Directory for the frameworks, relative to the installation prefix")
+mark_as_advanced(FFMPEG_INSTALL_FRAMEWORKDIR)
+
+# The kind of package to create, some of the installed files depend on it.
+if(WIN32)
+    set(CPACK_GENERATOR "ZIP" CACHE STRING "Format of the package that CPack creates")
+else()
+    set(CPACK_GENERATOR "TXZ" CACHE STRING "Format of the package that CPack creates, such as TXZ or DEB")
+endif()
+
 include(GNUInstallDirs)
 include(FFmpegBuildTypes)
 include(FFmpegConfigure)
@@ -59,3 +74,6 @@ endforeach()
 
 include(FFmpegInstall)
 include(FFmpegSummary)
+if(FFMPEG_IS_TOP_LEVEL)
+    include(FFmpegPackage)
+endif()
