@@ -1,6 +1,6 @@
 # Building FFmpeg with CMake
 
-An alternative to `configure` and `make` that builds natively on every platform, without a POSIX shell. This is a work in progress: only **libavutil**, **libswresample** and **libavcodec** are available so far. External libraries for codecs, such as zlib, are not supported yet, so the codecs that need one (PNG, among others) are not built.
+An alternative to `configure` and `make` that builds natively on every platform, without a POSIX shell. This is a work in progress: only **libavutil**, **libswresample**, **libswscale** and **libavcodec** are available so far. External libraries for codecs, such as zlib, are not supported yet, so the codecs that need one (PNG, among others) are not built.
 
 ```sh
 cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Release
