@@ -18,6 +18,7 @@
 
 include_guard(GLOBAL)
 
+include(FFmpegFate)
 include(FFmpegMakefile)
 
 # Applies the flags that are common to all of FFmpeg.
@@ -243,66 +244,72 @@ Cflags: -I\${includedir}
     install(FILES "${CMAKE_CURRENT_BINARY_DIR}/lib${NAME}.pc" DESTINATION "${CMAKE_INSTALL_LIBDIR}/pkgconfig")
 endfunction()
 
-# Adds the tests from tests/fate/lib<name>.mak that are supported.
+# Adds the tests from tests/fate that run the programs of a library.
 function(_ffmpeg_add_fate NAME)
-    set(path "${FFMPEG_SOURCE_DIR}/tests/fate/lib${NAME}.mak")
-    if(NOT EXISTS "${path}")
-        return()
-    endif()
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${path}")
-    file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/fate")
+    set(files "lib${NAME}.mak" ${ARGN})
+    ffmpeg_fate_load(tests ${files})
+    set(outputs "${FFMPEG_BINARY_DIR}/tests/data/fate")
 
-    file(STRINGS "${path}" lines REGEX "^fate-[^:]+: +(CMD|CMP|REF) = ")
-    set(tests "")
-    foreach(line IN LISTS lines)
-        string(REGEX MATCH "^(fate-[^:]+): +(CMD|CMP|REF) = (.*)$" _ "${line}")
-        list(APPEND tests "${CMAKE_MATCH_1}")
-        set(${CMAKE_MATCH_2}_${CMAKE_MATCH_1} "${CMAKE_MATCH_3}")
-    endforeach()
-    list(REMOVE_DUPLICATES tests)
-
+    set(added "")
     foreach(test IN LISTS tests)
-        if("${CMD_${test}}" MATCHES "^run tools/")
-            # Tools are not being built, and these need the FATE samples.
-            continue()
-        elseif(NOT "${CMD_${test}}" MATCHES "^run(echo)? lib${NAME}/tests/([A-Za-z0-9_]+)\\$\\(EXESUF\\) *(.*)$")
-            message(WARNING "The command of ${test} is not supported: ${CMD_${test}}")
-            continue()
-        endif()
-        set(target "${NAME}-test-${CMAKE_MATCH_2}")
-        set(arguments "${CMAKE_MATCH_3}")
-        if(NOT TARGET ${target})
-            # Depends on something that is disabled.
-            continue()
-        endif()
-        string(REPLACE "$(SRC_PATH)" "${FFMPEG_SOURCE_DIR}" arguments "${arguments}")
-        # Optional parameters for the CPU flags and threads.
-        string(REGEX REPLACE "\\$\\([A-Z]+:[^)]*\\)" "" arguments "${arguments}")
-        separate_arguments(arguments UNIX_COMMAND "${arguments}")
-
+        ffmpeg_fate_get(command ${test} CMD)
         string(REGEX REPLACE "^fate-" "" name "${test}")
-        set(reference "")
-        if("${REF_${test}}" STREQUAL "/dev/null")
-            # Does not exist on all systems.
-            file(TOUCH "${CMAKE_CURRENT_BINARY_DIR}/fate/empty")
-            set(reference "-DREFERENCE=${CMAKE_CURRENT_BINARY_DIR}/fate/empty")
-        elseif(NOT "${REF_${test}}" STREQUAL "")
-            message(WARNING "The reference of ${test} is not supported: ${REF_${test}}")
+
+        set(options "")
+        if(command MATCHES "^(.*) \\| do_md5sum \\| cut -d *\" *\" -f1$")
+            set(command "${CMAKE_MATCH_1}")
+            list(APPEND options "-DMD5=ON")
+        endif()
+        if(command MATCHES "^cat (tests/data/fate/[^ ]+)$")
+            # Written by another test.
+            set(command "${CMAKE_COMMAND}" -E cat "${FFMPEG_BINARY_DIR}/${CMAKE_MATCH_1}")
+        elseif(command MATCHES "^run(echo)? lib${NAME}/(tests/)?([A-Za-z0-9_]+) *(.*)$")
+            set(target "${NAME}-test-${CMAKE_MATCH_3}")
+            set(arguments "${CMAKE_MATCH_4}")
+            if(NOT TARGET ${target})
+                # Depends on something that is disabled.
+                continue()
+            endif()
+            separate_arguments(arguments UNIX_COMMAND "${arguments}")
+            set(command ${CMAKE_CROSSCOMPILING_EMULATOR} "$<TARGET_FILE:${target}>" ${arguments})
+        else()
+            message(VERBOSE "The command of ${test} is not supported: ${command}")
             continue()
-        elseif("${CMP_${test}}" STREQUAL "")
-            set(reference "-DREFERENCE=${FFMPEG_SOURCE_DIR}/tests/ref/fate/${name}")
-        elseif(NOT "${CMP_${test}}" STREQUAL "null")
-            message(WARNING "The comparison of ${test} is not supported: ${CMP_${test}}")
+        endif()
+
+        ffmpeg_fate_get(reference ${test} REF)
+        ffmpeg_fate_get(comparison ${test} CMP)
+        if("${reference}" STREQUAL "/dev/null")
+            # Does not exist on all systems.
+            file(TOUCH "${outputs}/empty")
+            list(APPEND options "-DREFERENCE=${outputs}/empty")
+        elseif("${comparison}" STREQUAL "")
+            if("${reference}" STREQUAL "")
+                set(reference "${FFMPEG_SOURCE_DIR}/tests/ref/fate/${name}")
+            endif()
+            list(APPEND options "-DREFERENCE=${reference}")
+        elseif(NOT "${comparison}" STREQUAL "null")
+            message(WARNING "The comparison of ${test} is not supported: ${comparison}")
             continue()
         endif()
 
         add_test(NAME ${test}
-            COMMAND "${CMAKE_COMMAND}"
-                "-DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/fate/${name}" ${reference}
+            COMMAND "${CMAKE_COMMAND}" "-DOUTPUT=${outputs}/${name}" ${options}
                 -P "${FFMPEG_SOURCE_DIR}/cmake/scripts/RunFate.cmake"
-                -- ${CMAKE_CROSSCOMPILING_EMULATOR} "$<TARGET_FILE:${target}>" ${arguments}
+                -- ${command}
+            WORKING_DIRECTORY "${FFMPEG_BINARY_DIR}"
         )
         set_tests_properties(${test} PROPERTIES LABELS "fate;lib${NAME}")
+        list(APPEND added ${test})
+    endforeach()
+
+    foreach(test IN LISTS added)
+        ffmpeg_fate_get_dependencies(dependencies ${test})
+        foreach(dependency IN LISTS dependencies)
+            if("${dependency}" IN_LIST added)
+                set_property(TEST ${test} APPEND PROPERTY DEPENDS ${dependency})
+            endif()
+        endforeach()
     endforeach()
 endfunction()
 

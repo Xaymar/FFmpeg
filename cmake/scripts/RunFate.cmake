@@ -41,6 +41,14 @@ if(NOT result EQUAL 0)
     message(FATAL_ERROR "The test failed with '${result}':\n${errors}")
 endif()
 
+if(MD5)
+    # Line endings depend on the system.
+    file(READ "${OUTPUT}" text)
+    string(REPLACE "\r" "" text "${text}")
+    string(MD5 hash "${text}")
+    file(WRITE "${OUTPUT}" "${hash}\n")
+endif()
+
 if(REFERENCE)
     # Same as "diff -b": ignore changes in the amount of whitespace.
     foreach(name IN ITEMS REFERENCE OUTPUT)
