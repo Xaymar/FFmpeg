@@ -225,10 +225,10 @@ function(_ffmpeg_library_usage TARGET)
         "$<INSTALL_INTERFACE:${include}>"
     )
     install(TARGETS ${TARGET} EXPORT FFmpegTargets
-        RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
-        LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
-        ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
-        FRAMEWORK DESTINATION "${FFMPEG_INSTALL_FRAMEWORKDIR}"
+        RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT Runtime
+        LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}" COMPONENT Runtime NAMELINK_COMPONENT Development
+        ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}" COMPONENT Development
+        FRAMEWORK DESTINATION "${FFMPEG_INSTALL_FRAMEWORKDIR}" COMPONENT Runtime
     )
 endfunction()
 
@@ -242,7 +242,7 @@ function(_ffmpeg_separate_debug TARGET NAME MAJOR)
             target_link_options(${TARGET} PRIVATE "LINKER:/PDBALTPATH:%_PDB%")
         endif()
         install(FILES "$<TARGET_FILE_DIR:${TARGET}>/${NAME}-${MAJOR}.pdb"
-            DESTINATION "${CMAKE_INSTALL_BINDIR}"
+            DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT Debug
         )
         return()
     endif()
@@ -272,10 +272,13 @@ function(_ffmpeg_separate_debug TARGET NAME MAJOR)
         VERBATIM
     )
     if(APPLE)
-        install(DIRECTORY "${output}/${name}.dSYM" DESTINATION "${destination}")
+        install(DIRECTORY "${output}/${name}.dSYM" DESTINATION "${destination}" COMPONENT Debug)
+    elseif(CPACK_GENERATOR STREQUAL "DEB")
+        # For libraries that are part of the system.
+        install(DIRECTORY "${output}/build-id/" DESTINATION "lib/debug/.build-id" COMPONENT Debug)
     else()
         # Found relative to the library, no matter where that is.
-        install(FILES "${output}/${name}.debug" DESTINATION "${destination}/.debug")
+        install(FILES "${output}/${name}.debug" DESTINATION "${destination}/.debug" COMPONENT Debug)
     endif()
 endfunction()
 
@@ -347,7 +350,7 @@ Libs: ${library}${public}
 Libs.private:${private}
 Cflags: ${cflags}
 " @ONLY)
-    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/lib${NAME}.pc" DESTINATION "${CMAKE_INSTALL_LIBDIR}/pkgconfig")
+    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/lib${NAME}.pc" DESTINATION "${CMAKE_INSTALL_LIBDIR}/pkgconfig" COMPONENT Development)
 endfunction()
 
 # Adds the tests from tests/fate that run the programs of a library.
@@ -559,6 +562,7 @@ function(ffmpeg_add_library NAME)
                     MACHO_COMPATIBILITY_VERSION "${version_MAJOR}"
                 )
             else()
+                set_target_properties(${NAME}-shared PROPERTIES INSTALL_RPATH "\$ORIGIN")
                 target_link_options(${NAME}-shared PRIVATE
                     "LINKER:-Bsymbolic" "LINKER:--as-needed" "LINKER:-z,noexecstack"
                 )
@@ -591,7 +595,7 @@ function(ffmpeg_add_library NAME)
         set_target_properties(${NAME}-shared PROPERTIES PUBLIC_HEADER "${headers}")
     endif()
     if(static OR NOT FFMPEG_FRAMEWORKS)
-        install(FILES ${headers} DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/lib${NAME}")
+        install(FILES ${headers} DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/lib${NAME}" COMPONENT Development)
     endif()
     _ffmpeg_write_pkgconfig(${NAME} "${MK_DESC}" "${version}" "${requires}" ${libraries})
 

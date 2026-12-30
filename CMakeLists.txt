@@ -41,6 +41,13 @@ endif()
 set(FFMPEG_INSTALL_FRAMEWORKDIR "Frameworks" CACHE STRING "Directory for the frameworks, relative to the installation prefix")
 mark_as_advanced(FFMPEG_INSTALL_FRAMEWORKDIR)
 
+# The kind of package to create, some of the installed files depend on it.
+if(WIN32)
+    set(CPACK_GENERATOR "ZIP" CACHE STRING "Format of the package that CPack creates")
+else()
+    set(CPACK_GENERATOR "TXZ" CACHE STRING "Format of the package that CPack creates, such as TXZ or DEB")
+endif()
+
 include(GNUInstallDirs)
 include(FFmpegBuildTypes)
 include(FFmpegConfigure)
@@ -67,3 +74,6 @@ endforeach()
 
 include(FFmpegInstall)
 include(FFmpegSummary)
+if(FFMPEG_IS_TOP_LEVEL)
+    include(FFmpegPackage)
+endif()
