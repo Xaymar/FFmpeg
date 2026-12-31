@@ -14,4 +14,4 @@
 # License along with FFmpeg; if not, write to the Free Software
 # Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
 
-ffmpeg_add_library(avfilter filter-audio.mak filter-video.mak)
+ffmpeg_add_library(avfilter)

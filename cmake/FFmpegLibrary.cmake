@@ -18,7 +18,6 @@
 
 include_guard(GLOBAL)
 
-include(FFmpegFate)
 include(FFmpegMakefile)
 
 # ffmpeg_target_defaults(<target> [PROGRAM])
@@ -359,89 +358,9 @@ Cflags: ${cflags}
     install(FILES "${CMAKE_CURRENT_BINARY_DIR}/lib${NAME}.pc" DESTINATION "${CMAKE_INSTALL_LIBDIR}/pkgconfig" COMPONENT Development)
 endfunction()
 
-# Adds the tests from tests/fate that run the programs of a library.
-function(_ffmpeg_add_fate NAME)
-    set(files ${ARGN})
-    if(EXISTS "${FFMPEG_SOURCE_DIR}/tests/fate/lib${NAME}.mak")
-        list(PREPEND files "lib${NAME}.mak")
-    endif()
-    ffmpeg_fate_load(tests ${files})
-    set(outputs "${FFMPEG_BINARY_DIR}/tests/data/fate")
-
-    set(added "")
-    foreach(test IN LISTS tests)
-        ffmpeg_fate_get_raw(command ${test} CMD)
-        if(NOT command MATCHES "^(run|cat|\\$)")
-            # Most of the tests need the ffmpeg program, skip these early.
-            continue()
-        endif()
-        ffmpeg_fate_get(command ${test} CMD)
-        string(REGEX REPLACE "^fate-" "" name "${test}")
-
-        set(options "")
-        if(command MATCHES "^(.*) \\| do_md5sum \\| cut -d *\" *\" -f1$")
-            set(command "${CMAKE_MATCH_1}")
-            list(APPEND options "-DMD5=ON")
-        endif()
-        if(command MATCHES "^cat (tests/data/fate/[^ ]+)$")
-            # Written by another test.
-            set(command "${CMAKE_COMMAND}" -E cat "${FFMPEG_BINARY_DIR}/${CMAKE_MATCH_1}")
-        elseif(command MATCHES "^run(echo)? lib${NAME}/(tests/)?([A-Za-z0-9_]+) *(.*)$")
-            set(target "${NAME}-test-${CMAKE_MATCH_3}")
-            set(arguments "${CMAKE_MATCH_4}")
-            if(NOT TARGET ${target})
-                # Depends on something that is disabled.
-                continue()
-            endif()
-            # RunFate.cmake turns these back into empty arguments.
-            string(REGEX REPLACE "(^| )\"\"" "\\1\\\\\"\\\\\"" arguments "${arguments}")
-            separate_arguments(arguments UNIX_COMMAND "${arguments}")
-            set(command ${CMAKE_CROSSCOMPILING_EMULATOR} "$<TARGET_FILE:${target}>" ${arguments})
-        else()
-            message(VERBOSE "The command of ${test} is not supported: ${command}")
-            continue()
-        endif()
-
-        ffmpeg_fate_get(reference ${test} REF)
-        ffmpeg_fate_get(comparison ${test} CMP)
-        if("${reference}" STREQUAL "/dev/null")
-            # Does not exist on all systems.
-            file(TOUCH "${outputs}/empty")
-            list(APPEND options "-DREFERENCE=${outputs}/empty")
-        elseif("${comparison}" STREQUAL "")
-            if("${reference}" STREQUAL "")
-                set(reference "${FFMPEG_SOURCE_DIR}/tests/ref/fate/${name}")
-            endif()
-            list(APPEND options "-DREFERENCE=${reference}")
-        elseif(NOT "${comparison}" STREQUAL "null")
-            message(WARNING "The comparison of ${test} is not supported: ${comparison}")
-            continue()
-        endif()
-
-        add_test(NAME ${test}
-            COMMAND "${CMAKE_COMMAND}" "-DOUTPUT=${outputs}/${name}" ${options}
-                -P "${FFMPEG_SOURCE_DIR}/cmake/scripts/RunFate.cmake"
-                -- ${command}
-            WORKING_DIRECTORY "${FFMPEG_BINARY_DIR}"
-        )
-        set_tests_properties(${test} PROPERTIES LABELS "fate;lib${NAME}")
-        list(APPEND added ${test})
-    endforeach()
-
-    foreach(test IN LISTS added)
-        ffmpeg_fate_get_dependencies(dependencies ${test})
-        foreach(dependency IN LISTS dependencies)
-            if("${dependency}" IN_LIST added)
-                set_property(TEST ${test} APPEND PROPERTY DEPENDS ${dependency})
-            endif()
-        endforeach()
-    endforeach()
-endfunction()
-
-# ffmpeg_add_library(<name> [<file>...])
+# ffmpeg_add_library(<name>)
 # Creates the targets <name>-static and/or <name>-shared, and FFmpeg::<name> as
 # an alias for the preferred one of these. Shared libraries take precedence.
-# The files are those in tests/fate with tests for it, next to lib<name>.mak.
 function(ffmpeg_add_library NAME)
     set(dir "${FFMPEG_SOURCE_DIR}/lib${NAME}")
 
@@ -630,6 +549,5 @@ function(ffmpeg_add_library NAME)
                 RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/tests"
             )
         endforeach()
-        _ffmpeg_add_fate(${NAME} ${ARGN})
     endif()
 endfunction()

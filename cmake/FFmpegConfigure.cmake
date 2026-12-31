@@ -117,6 +117,7 @@ function(_ffmpeg_configure_defaults)
 
     ffmpeg_enable_weak(
         iamf
+        large_tests
         runtime_cpudetect
         safe_bitstream_reader
         swscale_alpha
