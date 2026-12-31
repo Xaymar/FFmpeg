@@ -72,6 +72,8 @@ foreach(library IN LISTS FFMPEG_LIBRARIES)
     endif()
 endforeach()
 
+add_subdirectory(fftools)
+
 include(FFmpegInstall)
 include(FFmpegSummary)
 if(FFMPEG_IS_TOP_LEVEL)

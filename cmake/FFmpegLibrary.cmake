@@ -544,7 +544,13 @@ function(ffmpeg_add_library NAME)
         target_link_libraries(${NAME}-shared PUBLIC ${shared_dependencies} PRIVATE ${libraries})
         set_target_properties(${NAME}-shared PROPERTIES OUTPUT_NAME "${NAME}" LINKER_LANGUAGE C)
         if(WIN32)
-            set_target_properties(${NAME}-shared PROPERTIES RUNTIME_OUTPUT_NAME "${NAME}-${version_MAJOR}" PREFIX "")
+            # The programs have to find them in their own directory.
+            set_target_properties(${NAME}-shared PROPERTIES
+                RUNTIME_OUTPUT_NAME "${NAME}-${version_MAJOR}"
+                RUNTIME_OUTPUT_DIRECTORY "${FFMPEG_BINARY_DIR}"
+                PDB_OUTPUT_DIRECTORY "${FFMPEG_BINARY_DIR}"
+                PREFIX ""
+            )
         else()
             set_target_properties(${NAME}-shared PROPERTIES VERSION "${version}" SOVERSION "${version_MAJOR}")
             if(APPLE)
