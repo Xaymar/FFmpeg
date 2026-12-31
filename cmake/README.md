@@ -40,6 +40,7 @@ Features are controlled with `ENABLE_<NAME>` and `DISABLE_<NAME>`, using the nam
 | `ENABLE_FFPLAY`, `ENABLE_SDL2` | off | Build `ffplay` and the SDL output device. Either of them downloads SDL2 and builds it as a static library. |
 | `ENABLE_VULKAN` | off | Vulkan hardware acceleration, downloads the headers. |
 | `ENABLE_ZLIB`, `ENABLE_LIBOPUS`, ... | off | External libraries, see below. PNG needs `ENABLE_ZLIB`. |
+| `ENABLE_GPL`, `ENABLE_VERSION3`, `ENABLE_NONFREE` | off | Allow code and libraries under the GPL, licenses that need version 3 of the GPL or LGPL, and those that make it illegal to distribute the result. The license of FFmpeg changes accordingly. |
 | `FFMPEG_TESTS` | on, off as a subproject | Test programs and FATE. |
 | `FFMPEG_SEPARATE_DEBUG` | off | Move the debug information of the shared libraries and programs to files of their own, and install these too. See below. |
 | `FFMPEG_FRAMEWORKS` | off | Build the shared libraries as frameworks on macOS. |
@@ -77,6 +78,7 @@ These are downloaded with [ExternalContent](https://github.com/Xaymar/cmake-exte
 | `ENABLE_LIBDAV1D` | dav1d 1.6.0 | Decoding AV1 |
 | `ENABLE_LIBOPUS` | Opus 1.6.1 | Encoding and decoding Opus |
 | `ENABLE_LIBSVTAV1` | SVT-AV1 4.3.0 | Encoding AV1 |
+| `ENABLE_LIBX264` | x264, build 165 | Encoding H.264 with 8 and 10 bit, needs `ENABLE_GPL` |
 | `ENABLE_SDL2` | SDL 2.32.10 | `ffplay` and the SDL output device |
 | `ENABLE_VULKAN` | Vulkan headers 1.4.372 | Vulkan hardware acceleration |
 

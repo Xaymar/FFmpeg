@@ -148,14 +148,36 @@ function(_ffmpeg_dependency_cmake_args OUT)
     set(${OUT}_CONFIG "${type}" PARENT_SCOPE)
 endfunction()
 
+# CMake forgets all options when the compiler of a build directory changes, so
+# start again with a new one.
+function(_ffmpeg_dependency_check_compiler NAME)
+    set(directory "${CMAKE_BINARY_DIR}/ExternalContentFiles/${NAME}.bin")
+    if(NOT EXISTS "${directory}/CMakeCache.txt")
+        return()
+    endif()
+    foreach(language IN ITEMS C CXX)
+        file(STRINGS "${directory}/CMakeCache.txt" old REGEX "^CMAKE_${language}_COMPILER:")
+        string(REGEX REPLACE "^[^=]*=" "" old "${old}")
+        set(new "${ARGN}")
+        list(FILTER new INCLUDE REGEX "^-DCMAKE_${language}_COMPILER=")
+        string(REGEX REPLACE "^[^=]*=" "" new "${new}")
+        if(old AND new AND NOT old STREQUAL new)
+            message(STATUS "The compiler changed, building ${NAME} again.")
+            file(REMOVE_RECURSE "${directory}")
+            return()
+        endif()
+    endforeach()
+endfunction()
+
 # _ffmpeg_dependency_build(<name> [ARGS <arg>...] <source>...)
 # Downloads, builds and installs a library with CMake, <source> is passed on to
 # ExternalContent. Projects without a build system for CMake use the one in
 # cmake/dependencies/<name>. Sets <name>_INSTALL_PATH.
 function(_ffmpeg_dependency_build NAME)
-    cmake_parse_arguments(PARSE_ARGV 1 ARG "" "DOWNLOAD_HASH" "ARGS")
+    cmake_parse_arguments(PARSE_ARGV 1 ARG "" "BUILDSYSTEM_SUFFIX;DOWNLOAD_HASH" "ARGS")
     _ffmpeg_load_externalcontent()
     _ffmpeg_dependency_cmake_args(args)
+    _ffmpeg_dependency_check_compiler(${NAME} ${args})
     list(APPEND args
         # The shared libraries of FFmpeg contain these.
         "-DCMAKE_POSITION_INDEPENDENT_CODE=ON"
@@ -166,18 +188,29 @@ function(_ffmpeg_dependency_build NAME)
         list(APPEND source DOWNLOAD_HASH "SHA256\\;${ARG_DOWNLOAD_HASH}")
     endif()
 
+    set(suffix "")
+    set(subdirectory "${ARG_BUILDSYSTEM_SUFFIX}")
     set(directory "${FFMPEG_SOURCE_DIR}/cmake/dependencies/${NAME}")
     if(EXISTS "${directory}/CMakeLists.txt")
         ExternalContent(NAME "${NAME}-source" ${source} SKIP_CONFIGURE SKIP_BUILD SKIP_INSTALL)
-        # Builds it again if the file changes.
-        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${directory}/CMakeLists.txt")
-        file(SHA256 "${directory}/CMakeLists.txt" hash)
-        list(APPEND args "-DSOURCE_DIR=${${NAME}-source_SOURCE_PATH}" "-DBUILD_FILE_HASH=${hash}")
+        # Builds it again if one of the files changes.
+        set(hash "")
+        foreach(file IN ITEMS "${directory}/CMakeLists.txt" "${FFMPEG_SOURCE_DIR}/cmake/dependencies/Assembler.cmake")
+            set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${file}")
+            file(SHA256 "${file}" file_hash)
+            string(APPEND hash "${file_hash}")
+        endforeach()
+        if(ARG_BUILDSYSTEM_SUFFIX)
+            string(REGEX REPLACE "/$" "" suffix "/${ARG_BUILDSYSTEM_SUFFIX}")
+        endif()
+        list(APPEND args "-DSOURCE_DIR=${${NAME}-source_SOURCE_PATH}${suffix}" "-DBUILD_FILE_HASH=${hash}")
         set(source SKIP_DOWNLOAD SOURCE_PATH "${directory}")
+        set(subdirectory "")
     endif()
     ExternalContent(
         NAME "${NAME}"
         ${source}
+        BUILDSYSTEM_SUFFIX "${subdirectory}"
         CONFIGURE_ARGS ${args}
         BUILD_ARGS --config "${args_CONFIG}" --parallel
         INSTALL_ARGS --config "${args_CONFIG}"
@@ -362,10 +395,34 @@ function(_ffmpeg_dependency_libsvtav1)
     ffmpeg_check_lib(libsvtav1 EbSvtAv1Enc.h svt_av1_enc_init_handle FFmpeg::libsvtav1 ${system})
 endfunction()
 
+function(_ffmpeg_dependency_libx264)
+    ffmpeg_enabled(asm asm)
+    if(FFMPEG_ARCH STREQUAL "x86")
+        ffmpeg_enabled(asm x86asm)
+    endif()
+    # There are no releases, this is from the branch "stable".
+    set(commit "b35605ace3ddf7c1a5d67a2eb553f034aef41d55")
+    _ffmpeg_dependency_build(libx264
+        DOWNLOAD_URL "https://code.videolan.org/videolan/x264/-/archive/${commit}/x264-${commit}.tar.gz"
+        DOWNLOAD_HASH "cd71a7515b0e9a012e1ac9b1f8415bebcaf6fc97d4db32286642ac4c0fbe24f9"
+        BUILDSYSTEM_SUFFIX "x264-${commit}/"
+        ARGS "-DENABLE_ASM=${asm}"
+    )
+    _ffmpeg_dependency_target(libx264 x264)
+    _ffmpeg_dependency_system(system)
+    ffmpeg_check_lib(libx264 "stdint.h;x264.h" x264_encoder_encode FFmpeg::libx264 ${system})
+    get_target_property(include FFmpeg::libx264 INTERFACE_INCLUDE_DIRECTORIES)
+    ffmpeg_check_condition(libx264_hdr10 "stdint.h;x264.h" "X264_BUILD >= 163" OPTIONS "-I${include}")
+    ffmpeg_check_condition(libx264_interlaced_420_8bit "stdint.h;x264.h"
+        "X264_INTERLACED && (X264_BIT_DEPTH == 0 || X264_BIT_DEPTH == 8) && (X264_CHROMA_FORMAT == 0 || X264_CHROMA_FORMAT == X264_CSP_I420)"
+        OPTIONS "-I${include}")
+endfunction()
+
 # Only used by ffplay, so this is always a static library.
 function(_ffmpeg_dependency_sdl2)
     _ffmpeg_load_externalcontent()
     _ffmpeg_dependency_cmake_args(args)
+    _ffmpeg_dependency_check_compiler(sdl2 ${args})
     set(version "2.32.10")
     ExternalContent(
         NAME "sdl2"
@@ -408,9 +465,43 @@ function(_ffmpeg_dependency_sdl2)
     endif()
 endfunction()
 
+# Some libraries change the license of FFmpeg, which has to be allowed first. See
+# die_license_disabled() in configure.
+function(_ffmpeg_dependency_check_license)
+    foreach(entry IN ITEMS
+        gpl:EXTERNAL_LIBRARY_GPL_LIST gpl:EXTERNAL_LIBRARY_GPLV3_LIST
+        version3:EXTERNAL_LIBRARY_VERSION3_LIST version3:EXTERNAL_LIBRARY_GPLV3_LIST
+        nonfree:HWACCEL_LIBRARY_NONFREE_LIST
+    )
+        string(REPLACE ":" ";" entry "${entry}")
+        list(GET entry 0 license)
+        list(GET entry 1 list)
+        ffmpeg_enabled(allowed ${license})
+        ffmpeg_get_list(names ${list})
+        foreach(name IN LISTS names)
+            ffmpeg_enabled(enabled ${name})
+            if(enabled AND NOT allowed)
+                string(TOUPPER "${license}" option)
+                message(FATAL_ERROR "${name} changes the license of FFmpeg, which has to be allowed with -DENABLE_${option}=ON.")
+            endif()
+        endforeach()
+    endforeach()
+    # These are only a problem in combination with the GPL.
+    ffmpeg_enabled(gpl gpl)
+    ffmpeg_enabled(nonfree nonfree)
+    ffmpeg_get_list(names EXTERNAL_LIBRARY_NONFREE_LIST)
+    foreach(name IN LISTS names)
+        ffmpeg_enabled(enabled ${name})
+        if(enabled AND gpl AND NOT nonfree)
+            message(FATAL_ERROR "${name} is incompatible with the GPL, so the result can not be distributed. This has to be allowed with -DENABLE_NONFREE=ON.")
+        endif()
+    endforeach()
+endfunction()
+
 # Sets up all of the libraries that were enabled. Every supported library has
 # a function _ffmpeg_dependency_<name>().
 macro(ffmpeg_configure_dependencies)
+    _ffmpeg_dependency_check_license()
     # Part of the system, with checks in FFmpegConfigure.cmake.
     set(_ffmpeg_system
         appkit audiotoolbox avfoundation coreimage d3d11va d3d12va dxva2 iconv
