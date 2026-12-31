@@ -266,6 +266,18 @@ function(_ffmpeg_dependency_libdav1d)
     ffmpeg_check_lib(libdav1d dav1d/dav1d.h dav1d_version FFmpeg::libdav1d ${system})
 endfunction()
 
+function(_ffmpeg_dependency_libopus)
+    ffmpeg_disabled(no_asm asm)
+    _ffmpeg_dependency_build(libopus
+        GIT_URL "https://github.com/xiph/opus.git"
+        GIT_REF "v1.6.1"
+        ARGS "-DOPUS_DISABLE_INTRINSICS=${no_asm}"
+    )
+    _ffmpeg_dependency_target(libopus opus INCLUDE opus)
+    _ffmpeg_dependency_system(system)
+    ffmpeg_check_lib(libopus opus_multistream.h opus_multistream_surround_encoder_create FFmpeg::libopus ${system})
+endfunction()
+
 # Only used by ffplay, so this is always a static library.
 function(_ffmpeg_dependency_sdl2)
     _ffmpeg_load_externalcontent()
