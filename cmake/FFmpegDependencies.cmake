@@ -278,6 +278,31 @@ function(_ffmpeg_dependency_libopus)
     ffmpeg_check_lib(libopus opus_multistream.h opus_multistream_surround_encoder_create FFmpeg::libopus ${system})
 endfunction()
 
+function(_ffmpeg_dependency_libsvtav1)
+    ffmpeg_enabled(asm asm)
+    if(FFMPEG_ARCH STREQUAL "x86")
+        ffmpeg_enabled(asm x86asm)
+    endif()
+    set(c_only ON)
+    if(asm)
+        set(c_only OFF)
+    endif()
+    _ffmpeg_dependency_build(libsvtav1
+        GIT_URL "https://gitlab.com/AOMediaCodec/SVT-AV1.git"
+        GIT_REF "v4.3.0"
+        ARGS
+            -DBUILD_APPS=OFF
+            -DBUILD_SHARED_LIBS=OFF
+            -DBUILD_TESTING=OFF
+            "-DCOMPILE_C_ONLY=${c_only}"
+            # Only the same compiler could use the library otherwise.
+            -DSVT_AV1_LTO=OFF
+    )
+    _ffmpeg_dependency_target(libsvtav1 SvtAv1Enc INCLUDE svt-av1)
+    _ffmpeg_dependency_system(system)
+    ffmpeg_check_lib(libsvtav1 EbSvtAv1Enc.h svt_av1_enc_init_handle FFmpeg::libsvtav1 ${system})
+endfunction()
+
 # Only used by ffplay, so this is always a static library.
 function(_ffmpeg_dependency_sdl2)
     _ffmpeg_load_externalcontent()
