@@ -80,6 +80,7 @@ These are downloaded with [ExternalContent](https://github.com/Xaymar/cmake-exte
 | `ENABLE_LIBOPUS` | Opus 1.6.1 | Encoding and decoding Opus |
 | `ENABLE_LIBSVTAV1` | SVT-AV1 4.3.0 | Encoding AV1 |
 | `ENABLE_LIBVORBIS` | Vorbis 1.3.7 with Ogg 1.3.6 | Encoding and decoding Vorbis |
+| `ENABLE_LIBVPX` | libvpx 1.17.0 | Encoding and decoding VP8 and VP9 with 8, 10 and 12 bit, needs Perl |
 | `ENABLE_LIBWEBP` | WebP 1.6.0 | Encoding WebP, including animations |
 | `ENABLE_LIBX264` | x264, build 165 | Encoding H.264 with 8 and 10 bit, needs `ENABLE_GPL` |
 | `ENABLE_LIBX265` | x265 4.2 | Encoding H.265 with 8, 10 and 12 bit, needs `ENABLE_GPL` |
@@ -89,6 +90,8 @@ These are downloaded with [ExternalContent](https://github.com/Xaymar/cmake-exte
 They are always static libraries, which become a part of the shared libraries of FFmpeg. The static libraries of FFmpeg need them to link a program, so they are installed to `lib/ffmpeg`, where both `find_package(FFmpeg)` and pkg-config find them.
 
 SVT-AV1 and x265 have no assembly when they are built with `cl` for arm64, which can not compile it, and so they are a lot slower. `clang-cl` can.
+
+libvpx needs Perl to create some of its files. On Windows, the one that comes with Git is used if there is no other.
 
 x265 is written in C++, so FFmpeg also needs the C++ runtime then. With llvm-mingw it is linked statically.
 

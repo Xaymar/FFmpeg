@@ -377,6 +377,23 @@ function(_ffmpeg_dependency_cxx_runtimes OUT)
     set(${OUT} "${names}" PARENT_SCOPE)
 endfunction()
 
+# Finds Perl, which some libraries need to create source files. Sets <out> to its
+# path.
+function(_ffmpeg_dependency_perl OUT NAME)
+    if(CMAKE_HOST_WIN32)
+        # Git for Windows contains it.
+        find_program(GIT_EXECUTABLE git)
+        mark_as_advanced(GIT_EXECUTABLE)
+        get_filename_component(directory "${GIT_EXECUTABLE}" DIRECTORY)
+        find_program(PERL_EXECUTABLE perl PATHS "${directory}/../usr/bin")
+    endif()
+    find_package(Perl)
+    if(NOT PERL_FOUND)
+        message(FATAL_ERROR "Perl is needed to build ${NAME}.")
+    endif()
+    set(${OUT} "${PERL_EXECUTABLE}" PARENT_SCOPE)
+endfunction()
+
 function(_ffmpeg_dependency_libdav1d)
     ffmpeg_enabled(asm asm)
     if(FFMPEG_ARCH STREQUAL "x86")
@@ -490,6 +507,33 @@ function(_ffmpeg_dependency_libvorbis)
     ffmpeg_check_lib(libvorbis vorbis/codec.h vorbis_info_init FFmpeg::libvorbis FFmpeg::libogg ${system})
     ffmpeg_check_lib(libvorbisenc vorbis/vorbisenc.h vorbis_encode_init
         FFmpeg::libvorbisenc FFmpeg::libvorbis FFmpeg::libogg ${system})
+endfunction()
+
+function(_ffmpeg_dependency_libvpx)
+    ffmpeg_enabled(asm asm)
+    if(FFMPEG_ARCH STREQUAL "x86")
+        ffmpeg_enabled(asm x86asm)
+    endif()
+    _ffmpeg_dependency_perl(perl libvpx)
+    _ffmpeg_dependency_build(libvpx
+        GIT_URL "https://github.com/webmproject/libvpx.git"
+        GIT_REF "v1.17.0"
+        ARGS "-DENABLE_ASM=${asm}" "-DPERL_EXECUTABLE=${perl}"
+    )
+    _ffmpeg_dependency_target(libvpx vpx)
+    _ffmpeg_dependency_system(system)
+    foreach(codec IN ITEMS vp8 vp9)
+        foreach(type IN ITEMS decoder:dx encoder:cx)
+            string(REPLACE ":" ";" type "${type}")
+            list(GET type 0 kind)
+            list(GET type 1 suffix)
+            ffmpeg_enabled(enabled libvpx_${codec}_${kind})
+            if(enabled)
+                ffmpeg_check_lib(libvpx_${codec}_${kind} "vpx/vpx_${kind}.h;vpx/vp8${suffix}.h"
+                    vpx_codec_${codec}_${suffix} FFmpeg::libvpx ${system})
+            endif()
+        endforeach()
+    endforeach()
 endfunction()
 
 function(_ffmpeg_dependency_libwebp)
