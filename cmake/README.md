@@ -79,12 +79,15 @@ These are downloaded with [ExternalContent](https://github.com/Xaymar/cmake-exte
 | `ENABLE_LIBOPUS` | Opus 1.6.1 | Encoding and decoding Opus |
 | `ENABLE_LIBSVTAV1` | SVT-AV1 4.3.0 | Encoding AV1 |
 | `ENABLE_LIBX264` | x264, build 165 | Encoding H.264 with 8 and 10 bit, needs `ENABLE_GPL` |
+| `ENABLE_LIBX265` | x265 4.2 | Encoding H.265 with 8, 10 and 12 bit, needs `ENABLE_GPL` |
 | `ENABLE_SDL2` | SDL 2.32.10 | `ffplay` and the SDL output device |
 | `ENABLE_VULKAN` | Vulkan headers 1.4.372 | Vulkan hardware acceleration |
 
 They are always static libraries, which become a part of the shared libraries of FFmpeg. The static libraries of FFmpeg need them to link a program, so they are installed to `lib/ffmpeg`, where both `find_package(FFmpeg)` and pkg-config find them.
 
-SVT-AV1 has no assembly when it is built with `cl` for arm64, which can not compile it, and so it is a lot slower. `clang-cl` can.
+SVT-AV1 and x265 have no assembly when they are built with `cl` for arm64, which can not compile it, and so they are a lot slower. `clang-cl` can.
+
+x265 is written in C++, so FFmpeg also needs the C++ runtime then. With llvm-mingw it is linked statically.
 
 To add another one, write a function `_ffmpeg_dependency_<name>()` in `FFmpegDependencies.cmake`, using the name from `configure`. A library that has no build system for CMake needs a `CMakeLists.txt` in `cmake/dependencies/<name>`.
 
