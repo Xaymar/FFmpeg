@@ -20,8 +20,12 @@
 # cmake --build <directory>
 # ctest --test-dir <directory>
 
+# PROGRAMS are the ones that have to be part of the package.
+
 cmake_minimum_required(VERSION 3.21)
 project(FFmpegPackageTest LANGUAGES C)
+
+set(PROGRAMS "ffmpeg;ffprobe;ffplay" CACHE STRING "Programs to test")
 
 find_package(FFmpeg REQUIRED COMPONENTS avutil swresample swscale avcodec avformat avfilter avdevice)
 
@@ -43,3 +47,19 @@ if(WIN32)
     string(REPLACE ";" "\\;" path "${directory};$ENV{PATH}")
     set_tests_properties(package PROPERTIES ENVIRONMENT "PATH=${path}")
 endif()
+
+# These have to find the libraries on their own.
+set(input -f lavfi -i testsrc2=duration=0.2)
+set(arguments_ffmpeg -v error ${input} -c:v mpeg4 -f null -)
+set(arguments_ffprobe -v error -show_streams ${input})
+set(arguments_ffplay -v error -autoexit ${input})
+foreach(program IN LISTS PROGRAMS)
+    find_program(${program}_PATH NAMES ${program} REQUIRED)
+    message(STATUS "Found ${${program}_PATH}")
+    add_test(NAME ${program}-version COMMAND "${${program}_PATH}" -version)
+    add_test(NAME ${program} COMMAND "${${program}_PATH}" ${arguments_${program}})
+    set_tests_properties(${program} PROPERTIES
+        ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy"
+        TIMEOUT 60
+    )
+endforeach()

@@ -62,6 +62,97 @@ function(_ffmpeg_dependency_vulkan)
     set(FFMPEG_INCLUDE_DIRECTORIES "${FFMPEG_INCLUDE_DIRECTORIES}" PARENT_SCOPE)
 endfunction()
 
+# Describes the toolchain to other projects that are built with CMake. Sets
+# <out> to the arguments to configure, and <out>_CONFIG to the type of the build.
+function(_ffmpeg_dependency_cmake_args OUT)
+    # Has to use the same C runtime as FFmpeg on Windows.
+    set(type "${CMAKE_BUILD_TYPE}")
+    if(NOT type)
+        set(type "RelWithDebInfo")
+    endif()
+    set(args
+        -G "${CMAKE_GENERATOR}"
+        "-DCMAKE_BUILD_TYPE=${type}"
+        "-DCMAKE_INSTALL_LIBDIR=lib"
+        # So that the debug information ends up in that of the program.
+        "-DCMAKE_POLICY_DEFAULT_CMP0141=NEW"
+        "-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>"
+    )
+    if(CMAKE_GENERATOR_PLATFORM)
+        list(APPEND args -A "${CMAKE_GENERATOR_PLATFORM}")
+    endif()
+    if(CMAKE_GENERATOR_TOOLSET)
+        list(APPEND args -T "${CMAKE_GENERATOR_TOOLSET}")
+    endif()
+    if(NOT CMAKE_GENERATOR MATCHES "Visual Studio|Xcode")
+        list(APPEND args "-DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}")
+    endif()
+    foreach(name IN ITEMS
+        CMAKE_C_COMPILER_TARGET CMAKE_C_FLAGS CMAKE_MAKE_PROGRAM
+        CMAKE_MSVC_RUNTIME_LIBRARY CMAKE_OSX_ARCHITECTURES
+        CMAKE_OSX_DEPLOYMENT_TARGET CMAKE_OSX_SYSROOT CMAKE_RC_COMPILER
+        CMAKE_SYSROOT CMAKE_TOOLCHAIN_FILE
+    )
+        if(NOT "${${name}}" STREQUAL "")
+            list(APPEND args "-D${name}=${${name}}")
+        endif()
+    endforeach()
+    if(CMAKE_CROSSCOMPILING AND NOT CMAKE_TOOLCHAIN_FILE)
+        list(APPEND args
+            "-DCMAKE_SYSTEM_NAME=${CMAKE_SYSTEM_NAME}"
+            "-DCMAKE_SYSTEM_PROCESSOR=${CMAKE_SYSTEM_PROCESSOR}"
+        )
+    endif()
+    set(${OUT} "${args}" PARENT_SCOPE)
+    set(${OUT}_CONFIG "${type}" PARENT_SCOPE)
+endfunction()
+
+# Only used by ffplay, so this is always a static library.
+function(_ffmpeg_dependency_sdl2)
+    _ffmpeg_load_externalcontent()
+    _ffmpeg_dependency_cmake_args(args)
+    set(version "2.32.10")
+    ExternalContent(
+        NAME "sdl2"
+        DOWNLOAD_URL "https://github.com/libsdl-org/SDL/releases/download/release-${version}/SDL2-${version}.tar.gz"
+        DOWNLOAD_HASH "SHA256;5f5993c530f084535c65a6879e9b26ad441169b3e25d789d83287040a9ca5165"
+        BUILDSYSTEM_SUFFIX "SDL2-${version}/"
+        CONFIGURE_ARGS
+            ${args}
+            -DSDL_SHARED=OFF
+            -DSDL_STATIC=ON
+            -DSDL_STATIC_PIC=ON
+            -DSDL_TEST=OFF
+            -DSDL_LIBC=ON
+            -DSDL_CCACHE=OFF
+            -DSDL2_DISABLE_UNINSTALL=ON
+        BUILD_ARGS --config "${args_CONFIG}" --parallel
+        INSTALL_ARGS --config "${args_CONFIG}"
+    )
+    set(SDL2_DIR "${sdl2_INSTALL_PATH}/lib/cmake/SDL2")
+    if(NOT EXISTS "${SDL2_DIR}/SDL2Config.cmake")
+        set(SDL2_DIR "${sdl2_INSTALL_PATH}/cmake")
+    endif()
+    if(NOT EXISTS "${SDL2_DIR}/SDL2Config.cmake")
+        message(FATAL_ERROR "SDL2 could not be built, see above.")
+    endif()
+    find_package(SDL2 CONFIG REQUIRED PATHS "${SDL2_DIR}" NO_DEFAULT_PATH)
+    set_target_properties(SDL2::SDL2-static PROPERTIES IMPORTED_GLOBAL ON)
+
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        # These are opened at runtime, but SDL2 needs the headers for them.
+        set(header "${sdl2_INSTALL_PATH}/include/SDL2/SDL_config.h")
+        file(STRINGS "${header}" drivers REGEX "^#define SDL_VIDEO_DRIVER_(X11|WAYLAND) 1")
+        if(NOT drivers)
+            message(WARNING "SDL2 was built without support for X11 and Wayland, so ffplay will not be able to open a window. Install the headers for these (libx11-dev libxext-dev, or libwayland-dev libxkbcommon-dev libegl-dev), and then use a new build directory.")
+        endif()
+        file(STRINGS "${header}" drivers REGEX "^#define SDL_AUDIO_DRIVER_(ALSA|PULSEAUDIO|PIPEWIRE) 1")
+        if(NOT drivers)
+            message(WARNING "SDL2 was built without support for ALSA, PulseAudio and PipeWire, so ffplay will have no sound. Install the headers for these (such as libasound2-dev or libpulse-dev), and then use a new build directory.")
+        endif()
+    endif()
+endfunction()
+
 # Sets up all of the libraries that were enabled. Every supported library has
 # a function _ffmpeg_dependency_<name>().
 macro(ffmpeg_configure_dependencies)

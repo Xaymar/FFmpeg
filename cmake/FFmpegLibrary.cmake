@@ -18,11 +18,13 @@
 
 include_guard(GLOBAL)
 
-include(FFmpegFate)
 include(FFmpegMakefile)
 
-# Applies the flags that are common to all of FFmpeg.
+# ffmpeg_target_defaults(<target> [PROGRAM])
+# Applies the flags that are common to all of FFmpeg. The programs only use the
+# public API of the libraries, unlike the tests.
 function(ffmpeg_target_defaults TARGET)
+    cmake_parse_arguments(PARSE_ARGV 1 ARG "PROGRAM" "" "")
     set(c "$<COMPILE_LANGUAGE:C,OBJC>")
     set(not_nasm "$<NOT:$<COMPILE_LANGUAGE:ASM_NASM>>")
     set(nasm "$<COMPILE_LANGUAGE:ASM_NASM>")
@@ -40,7 +42,9 @@ function(ffmpeg_target_defaults TARGET)
     foreach(definition IN LISTS FFMPEG_DEFINITIONS)
         target_compile_definitions(${TARGET} PRIVATE "$<${not_nasm}:${definition}>")
     endforeach()
-    target_compile_definitions(${TARGET} PRIVATE "$<${c}:HAVE_AV_CONFIG_H>")
+    if(NOT ARG_PROGRAM)
+        target_compile_definitions(${TARGET} PRIVATE "$<${c}:HAVE_AV_CONFIG_H>")
+    endif()
     foreach(flag IN LISTS FFMPEG_C_FLAGS FFMPEG_WARNING_FLAGS)
         target_compile_options(${TARGET} PRIVATE "$<${c}:${flag}>")
     endforeach()
@@ -232,22 +236,23 @@ function(_ffmpeg_library_usage TARGET)
     )
 endfunction()
 
-# Moves the debug information of a shared library into a file of its own, in the
-# format and place where the debuggers of the system expect it.
-function(_ffmpeg_separate_debug TARGET NAME MAJOR)
+# Moves the debug information of a shared library or a program into a file of
+# its own, in the format and place where the debuggers of the system expect it.
+# This is relative to where the library or program is installed to.
+function(ffmpeg_separate_debug TARGET DIRECTORY)
     if(WIN32)
         # The linker already writes a PDB file. Debuggers search for it next to
-        # the library, so there is no need to store the path of the build.
+        # the binary, so there is no need to store the path of the build.
         if(MSVC)
             target_link_options(${TARGET} PRIVATE "LINKER:/PDBALTPATH:%_PDB%")
         endif()
-        install(FILES "$<TARGET_FILE_DIR:${TARGET}>/${NAME}-${MAJOR}.pdb"
-            DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT Debug
+        install(FILES "$<TARGET_FILE_DIR:${TARGET}>/$<TARGET_FILE_BASE_NAME:${TARGET}>.pdb"
+            DESTINATION "${DIRECTORY}" COMPONENT Debug
         )
         return()
     endif()
 
-    set(output "${CMAKE_CURRENT_BINARY_DIR}/debug")
+    set(output "${CMAKE_CURRENT_BINARY_DIR}/debug/${TARGET}")
     if(APPLE)
         find_program(FFMPEG_DSYMUTIL NAMES dsymutil REQUIRED)
         mark_as_advanced(FFMPEG_DSYMUTIL)
@@ -256,29 +261,29 @@ function(_ffmpeg_separate_debug TARGET NAME MAJOR)
         target_link_options(${TARGET} PRIVATE "LINKER:--build-id=sha1")
         set(tool "-DOBJCOPY=${CMAKE_OBJCOPY}")
     endif()
-    if(FFMPEG_FRAMEWORKS)
-        set(name "lib${NAME}.framework")
-        set(destination "${FFMPEG_INSTALL_FRAMEWORKDIR}")
+    get_target_property(framework ${TARGET} FRAMEWORK)
+    if(framework)
+        get_target_property(name ${TARGET} OUTPUT_NAME)
+        string(APPEND name ".framework")
     else()
         set(name "$<TARGET_FILE_NAME:${TARGET}>")
-        set(destination "${CMAKE_INSTALL_LIBDIR}")
     endif()
     add_custom_command(TARGET ${TARGET} POST_BUILD
         COMMAND "${CMAKE_COMMAND}"
-            "-DLIBRARY=$<TARGET_FILE:${TARGET}>" "-DNAME=${name}" "-DOUTPUT=${output}"
+            "-DBINARY=$<TARGET_FILE:${TARGET}>" "-DNAME=${name}" "-DOUTPUT=${output}"
             "-DSTRIP=${CMAKE_STRIP}" "${tool}"
             -P "${FFMPEG_SOURCE_DIR}/cmake/scripts/SeparateDebug.cmake"
-        COMMENT "Separating the debug information of lib${NAME}"
+        COMMENT "Separating the debug information of ${TARGET}"
         VERBATIM
     )
     if(APPLE)
-        install(DIRECTORY "${output}/${name}.dSYM" DESTINATION "${destination}" COMPONENT Debug)
+        install(DIRECTORY "${output}/${name}.dSYM" DESTINATION "${DIRECTORY}" COMPONENT Debug)
     elseif(CPACK_GENERATOR STREQUAL "DEB")
-        # For libraries that are part of the system.
+        # For files that are part of the system.
         install(DIRECTORY "${output}/build-id/" DESTINATION "lib/debug/.build-id" COMPONENT Debug)
     else()
-        # Found relative to the library, no matter where that is.
-        install(FILES "${output}/${name}.debug" DESTINATION "${destination}/.debug" COMPONENT Debug)
+        # Found relative to the binary, no matter where that is.
+        install(FILES "${output}/${name}.debug" DESTINATION "${DIRECTORY}/.debug" COMPONENT Debug)
     endif()
 endfunction()
 
@@ -353,89 +358,9 @@ Cflags: ${cflags}
     install(FILES "${CMAKE_CURRENT_BINARY_DIR}/lib${NAME}.pc" DESTINATION "${CMAKE_INSTALL_LIBDIR}/pkgconfig" COMPONENT Development)
 endfunction()
 
-# Adds the tests from tests/fate that run the programs of a library.
-function(_ffmpeg_add_fate NAME)
-    set(files ${ARGN})
-    if(EXISTS "${FFMPEG_SOURCE_DIR}/tests/fate/lib${NAME}.mak")
-        list(PREPEND files "lib${NAME}.mak")
-    endif()
-    ffmpeg_fate_load(tests ${files})
-    set(outputs "${FFMPEG_BINARY_DIR}/tests/data/fate")
-
-    set(added "")
-    foreach(test IN LISTS tests)
-        ffmpeg_fate_get_raw(command ${test} CMD)
-        if(NOT command MATCHES "^(run|cat|\\$)")
-            # Most of the tests need the ffmpeg program, skip these early.
-            continue()
-        endif()
-        ffmpeg_fate_get(command ${test} CMD)
-        string(REGEX REPLACE "^fate-" "" name "${test}")
-
-        set(options "")
-        if(command MATCHES "^(.*) \\| do_md5sum \\| cut -d *\" *\" -f1$")
-            set(command "${CMAKE_MATCH_1}")
-            list(APPEND options "-DMD5=ON")
-        endif()
-        if(command MATCHES "^cat (tests/data/fate/[^ ]+)$")
-            # Written by another test.
-            set(command "${CMAKE_COMMAND}" -E cat "${FFMPEG_BINARY_DIR}/${CMAKE_MATCH_1}")
-        elseif(command MATCHES "^run(echo)? lib${NAME}/(tests/)?([A-Za-z0-9_]+) *(.*)$")
-            set(target "${NAME}-test-${CMAKE_MATCH_3}")
-            set(arguments "${CMAKE_MATCH_4}")
-            if(NOT TARGET ${target})
-                # Depends on something that is disabled.
-                continue()
-            endif()
-            # RunFate.cmake turns these back into empty arguments.
-            string(REGEX REPLACE "(^| )\"\"" "\\1\\\\\"\\\\\"" arguments "${arguments}")
-            separate_arguments(arguments UNIX_COMMAND "${arguments}")
-            set(command ${CMAKE_CROSSCOMPILING_EMULATOR} "$<TARGET_FILE:${target}>" ${arguments})
-        else()
-            message(VERBOSE "The command of ${test} is not supported: ${command}")
-            continue()
-        endif()
-
-        ffmpeg_fate_get(reference ${test} REF)
-        ffmpeg_fate_get(comparison ${test} CMP)
-        if("${reference}" STREQUAL "/dev/null")
-            # Does not exist on all systems.
-            file(TOUCH "${outputs}/empty")
-            list(APPEND options "-DREFERENCE=${outputs}/empty")
-        elseif("${comparison}" STREQUAL "")
-            if("${reference}" STREQUAL "")
-                set(reference "${FFMPEG_SOURCE_DIR}/tests/ref/fate/${name}")
-            endif()
-            list(APPEND options "-DREFERENCE=${reference}")
-        elseif(NOT "${comparison}" STREQUAL "null")
-            message(WARNING "The comparison of ${test} is not supported: ${comparison}")
-            continue()
-        endif()
-
-        add_test(NAME ${test}
-            COMMAND "${CMAKE_COMMAND}" "-DOUTPUT=${outputs}/${name}" ${options}
-                -P "${FFMPEG_SOURCE_DIR}/cmake/scripts/RunFate.cmake"
-                -- ${command}
-            WORKING_DIRECTORY "${FFMPEG_BINARY_DIR}"
-        )
-        set_tests_properties(${test} PROPERTIES LABELS "fate;lib${NAME}")
-        list(APPEND added ${test})
-    endforeach()
-
-    foreach(test IN LISTS added)
-        ffmpeg_fate_get_dependencies(dependencies ${test})
-        foreach(dependency IN LISTS dependencies)
-            if("${dependency}" IN_LIST added)
-                set_property(TEST ${test} APPEND PROPERTY DEPENDS ${dependency})
-            endif()
-        endforeach()
-    endforeach()
-endfunction()
-
-# ffmpeg_add_library(<name> [<file>...])
+# ffmpeg_add_library(<name>)
 # Creates the targets <name>-static and/or <name>-shared, and FFmpeg::<name> as
 # an alias for the preferred one of these. Shared libraries take precedence.
-# The files are those in tests/fate with tests for it, next to lib<name>.mak.
 function(ffmpeg_add_library NAME)
     set(dir "${FFMPEG_SOURCE_DIR}/lib${NAME}")
 
@@ -538,7 +463,13 @@ function(ffmpeg_add_library NAME)
         target_link_libraries(${NAME}-shared PUBLIC ${shared_dependencies} PRIVATE ${libraries})
         set_target_properties(${NAME}-shared PROPERTIES OUTPUT_NAME "${NAME}" LINKER_LANGUAGE C)
         if(WIN32)
-            set_target_properties(${NAME}-shared PROPERTIES RUNTIME_OUTPUT_NAME "${NAME}-${version_MAJOR}" PREFIX "")
+            # The programs have to find them in their own directory.
+            set_target_properties(${NAME}-shared PROPERTIES
+                RUNTIME_OUTPUT_NAME "${NAME}-${version_MAJOR}"
+                RUNTIME_OUTPUT_DIRECTORY "${FFMPEG_BINARY_DIR}"
+                PDB_OUTPUT_DIRECTORY "${FFMPEG_BINARY_DIR}"
+                PREFIX ""
+            )
         else()
             set_target_properties(${NAME}-shared PROPERTIES VERSION "${version}" SOVERSION "${version_MAJOR}")
             if(APPLE)
@@ -571,7 +502,14 @@ function(ffmpeg_add_library NAME)
         _ffmpeg_export_symbols(${NAME}-shared ${NAME} ${version_MAJOR})
         _ffmpeg_library_usage(${NAME}-shared)
         if(FFMPEG_SEPARATE_DEBUG)
-            _ffmpeg_separate_debug(${NAME}-shared ${NAME} ${version_MAJOR})
+            if(WIN32)
+                set(destination "${CMAKE_INSTALL_BINDIR}")
+            elseif(FFMPEG_FRAMEWORKS)
+                set(destination "${FFMPEG_INSTALL_FRAMEWORKDIR}")
+            else()
+                set(destination "${CMAKE_INSTALL_LIBDIR}")
+            endif()
+            ffmpeg_separate_debug(${NAME}-shared "${destination}")
         endif()
         add_library(FFmpeg::${NAME}-shared ALIAS ${NAME}-shared)
         add_library(FFmpeg::${NAME} ALIAS ${NAME}-shared)
@@ -611,6 +549,5 @@ function(ffmpeg_add_library NAME)
                 RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/tests"
             )
         endforeach()
-        _ffmpeg_add_fate(${NAME} ${ARGN})
     endif()
 endfunction()

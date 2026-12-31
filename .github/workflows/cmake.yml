@@ -8,9 +8,9 @@ on:
       - "**/CMakeLists.txt"
       - "cmake/**"
       - "configure"
+      - "fftools/**"
       - "lib*/**"
-      - "tests/fate/**"
-      - "tests/Makefile"
+      - "tests/**"
   pull_request:
     paths: *paths
   workflow_dispatch:
@@ -28,7 +28,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     # LLVM is what has to work, the native compilers are optional.
     continue-on-error: ${{ matrix.optional || false }}
-    timeout-minutes: 30
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -51,11 +51,21 @@ jobs:
       LLVM_MINGW: "20261215"
       MACOSX_DEPLOYMENT_TARGET: "11.0"
     steps:
+      # The inputs and references of the tests are compared byte by byte.
+      - name: Keep line endings
+        if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
+
       - uses: actions/checkout@v7
 
+      # The headers are for SDL2, which loads the libraries at runtime.
       - name: Install tools (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang gdb llvm nasm ninja-build
+        run: >-
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends
+          clang gdb llvm nasm ninja-build
+          libx11-dev libxext-dev libxcursor-dev libxi-dev libxrandr-dev libxss-dev libxkbcommon-dev
+          libwayland-dev wayland-protocols libdecor-0-dev libegl-dev libasound2-dev libpulse-dev
 
       - name: Install tools (macOS)
         if: runner.os == 'macOS'
@@ -94,7 +104,7 @@ jobs:
 
       - name: Configure
         run: >-
-          cmake -G Ninja -B build -DCMAKE_C_COMPILER=${{ matrix.cc }} -DENABLE_SHARED=ON -DENABLE_VULKAN=ON --log-level=VERBOSE
+          cmake -G Ninja -B build -DCMAKE_C_COMPILER=${{ matrix.cc }} -DENABLE_SHARED=ON -DENABLE_VULKAN=ON -DENABLE_FFPLAY=ON --log-level=VERBOSE
           ${{ matrix.package && '-DCMAKE_BUILD_TYPE=RelWithDebInfo -DENABLE_STATIC=OFF -DFFMPEG_SEPARATE_DEBUG=ON' || '-DCMAKE_BUILD_TYPE=Release -DENABLE_STATIC=ON' }}
           ${{ runner.os == 'Linux' && '-DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBDIR=lib' || '' }}
           ${{ runner.os == 'macOS' && '-DFFMPEG_FRAMEWORKS=ON' || '' }}
@@ -203,6 +213,12 @@ jobs:
           cmake -B test-archive -DCMAKE_PREFIX_PATH="$PWD/extracted" cmake/tests/package
           cmake --build test-archive
           ctest --test-dir test-archive --verbose
+          for program in ffmpeg ffprobe ffplay; do
+            codesign --verify --strict --verbose "extracted/bin/$program"
+            lipo "extracted/bin/$program" -verify_arch x86_64 arm64
+            diff <(dwarfdump --uuid "extracted/bin/$program" | cut -d " " -f 2,3 | sort) \
+                 <(dwarfdump --uuid "extracted/bin/$program.dSYM" | cut -d " " -f 2,3 | sort)
+          done
           cd extracted/Frameworks
           for framework in *.framework; do
             codesign --verify --strict --verbose "$framework"

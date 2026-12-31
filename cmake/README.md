@@ -1,6 +1,6 @@
 # Building FFmpeg with CMake
 
-An alternative to `configure` and `make` that builds natively on every platform, without a POSIX shell. All of the libraries are available, but the programs (`ffmpeg`, `ffprobe` and `ffplay`) are not yet. External libraries for codecs, such as zlib, are not supported yet, so the codecs that need one (PNG, among others) are not built.
+An alternative to `configure` and `make` that builds natively on every platform, without a POSIX shell. All of the libraries and the programs `ffmpeg`, `ffprobe` and `ffplay` are available. External libraries for codecs, such as zlib, are not supported yet, so the codecs that need one (PNG, among others) are not built.
 
 ```sh
 cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Release
@@ -9,11 +9,14 @@ ctest --test-dir build
 cmake --install build --prefix <directory>
 ```
 
+The programs are written to the top of the build directory. `ffplay` needs `-DENABLE_FFPLAY=ON`, see below.
+
 ## Requirements
 
 - CMake 3.21 or newer, and preferably Ninja.
 - x86-64: `nasm`. It is looked up in `PATH`, or set `CMAKE_ASM_NASM_COMPILER`.
 - arm64: nothing else when using GCC or Clang. MSVC additionally needs `clang-cl` to assemble the GNU syntax.
+- Tests: a POSIX shell for those that run the programs, which is most of them. On Windows, the one that comes with Git is used. They are left out if there is none, when cross-compiling, and if the path of the source or build directory contains spaces or other special characters.
 
 | System  | Compilers |
 | ------- | --------- |
@@ -33,9 +36,11 @@ Features are controlled with `ENABLE_<NAME>` and `DISABLE_<NAME>`, using the nam
 | `DISABLE_ASM`, `DISABLE_X86ASM`, `DISABLE_INLINE_ASM` | | Build without (some of) the hand-optimized assembly. |
 | `DISABLE_AUTODETECT` | | Do not use the APIs of the system for hardware acceleration and TLS automatically. |
 | `DISABLE_NETWORK` | | Build without support for network protocols. |
+| `ENABLE_FFMPEG`, `ENABLE_FFPROBE`, `DISABLE_...` | on, off as a subproject | Build `ffmpeg` and `ffprobe`. |
+| `ENABLE_FFPLAY`, `ENABLE_SDL2` | off | Build `ffplay` and the SDL output device. Either of them downloads SDL2 and builds it as a static library. |
 | `ENABLE_VULKAN` | off | Vulkan hardware acceleration, downloads the headers. |
 | `FFMPEG_TESTS` | on, off as a subproject | Test programs and FATE. |
-| `FFMPEG_SEPARATE_DEBUG` | off | Move the debug information of the shared libraries to files of their own, and install these too. See below. |
+| `FFMPEG_SEPARATE_DEBUG` | off | Move the debug information of the shared libraries and programs to files of their own, and install these too. See below. |
 | `FFMPEG_FRAMEWORKS` | off | Build the shared libraries as frameworks on macOS. |
 | `CPACK_GENERATOR` | `ZIP` on Windows, otherwise `TXZ` | Format of the packages, `DEB` is supported on Linux as well. |
 | `FFMPEG_EXTERNALCONTENT` | | Path to a local copy of `ExternalContent.cmake`. |
@@ -61,6 +66,16 @@ Not supported yet:
 
 External libraries are downloaded with [ExternalContent](https://github.com/Xaymar/cmake-externalcontent), and only if they are enabled.
 
+SDL2 loads the libraries for windows and sound when it is used, but needs their headers to be built. On Debian and Ubuntu, these are `libx11-dev libxext-dev libxcursor-dev libxi-dev libxrandr-dev libxss-dev libxkbcommon-dev libwayland-dev wayland-protocols libdecor-0-dev libegl-dev libasound2-dev libpulse-dev`. Whatever is missing is left out, with a warning if nothing is left.
+
+## Tests
+
+`ctest` runs the tests of FATE that do not need the samples, with the same commands and references as `make fate`. The label `programs` selects those that run `ffmpeg` or `ffprobe`, and tests can be picked by name with `ctest -R fate-lavf`. Files that several tests use are created by tests called `fate-data-*`, which run first.
+
+The tests are read when configuring for the first time or after the configuration changed, which takes about a minute. `FFMPEG_TESTS=OFF` avoids this.
+
+Not included yet are `checkasm`, and the tests of the programs in `tests/api` and `tools`.
+
 ## Using FFmpeg from another project
 
 Both `find_package(FFmpeg COMPONENTS avcodec)` after installing it, and `add_subdirectory()`, provide the targets `FFmpeg::avcodec` and `FFmpeg::avutil`. These refer to the shared libraries if there are any. `FFmpeg::avcodec-static`, `FFmpeg::avcodec-shared` and so on are available to pick one.
@@ -77,12 +92,12 @@ cpack --config build/CPackConfig.cmake -B packages
 
 `RelWithDebInfo` has the same optimizations as `Release`. The debug information is in a package of its own, which debuggers find on their own once it is extracted to the same place as the libraries, or installed:
 
-| System  | Libraries | Debug information |
+| System  | Programs and libraries | Debug information |
 | ------- | --------- | ----------------- |
-| Windows | `.zip` with DLLs and import libraries | PDB files (CodeView) next to the DLLs, for llvm-mingw as well |
-| Linux   | `.tar.xz` | DWARF, in `lib/.debug` |
-| Debian, Ubuntu | `ffmpeg-libs` and `ffmpeg-libs-dev` | DWARF, in `/usr/lib/debug/.build-id` (`ffmpeg-libs-dbgsym`) |
-| macOS   | `.tar.xz` with frameworks | DWARF, in `.dSYM` bundles next to the frameworks |
+| Windows | `.zip` with programs, DLLs and import libraries | PDB files (CodeView) next to the programs and DLLs, for llvm-mingw as well |
+| Linux   | `.tar.xz` | DWARF, in `lib/.debug` and `bin/.debug` |
+| Debian, Ubuntu | `ffmpeg-programs`, `ffmpeg-libs` and `ffmpeg-libs-dev` | DWARF, in `/usr/lib/debug/.build-id` (`ffmpeg-libs-dbgsym`) |
+| macOS   | `.tar.xz` with programs and frameworks | DWARF, in `.dSYM` bundles next to them |
 
 Debian packages should be configured with `-DCPACK_GENERATOR=DEB -DCMAKE_INSTALL_PREFIX=/usr`. They depend on the versions of the system they were built on.
 
@@ -100,6 +115,8 @@ Everything that changes often upstream is read from the existing files, instead 
 | `FFmpegDependencies.cmake` | External libraries. |
 | `FFmpegConfigHeaders.cmake` | Writes `config.h`, `config_components.h`, their assembly variants, the lists of components, `avconfig.h` and `ffversion.h`. |
 | `FFmpegMakefile.cmake` | Reads the object files, headers and test programs from the Makefiles. |
-| `FFmpegFate.cmake` | Evaluates `tests/fate/*.mak`, to run those tests that need neither the programs nor the samples. |
+| `FFmpegFate.cmake` | Evaluates `tests/Makefile` and `tests/fate/*.mak`, to get the commands of the tests and the rules for the files that they need. |
+| `FFmpegTests.cmake` | Adds the tests that do not need the samples to CTest, and builds the tools for them. |
+| `FFmpegProgram.cmake` | Turns `fftools/Makefile` into targets for the programs. |
 | `FFmpegLibrary.cmake` | Turns all of that into targets, tests and installation rules. |
 | `FFmpegPackage.cmake` | Settings of the packages that CPack creates. |

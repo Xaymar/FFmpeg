@@ -103,11 +103,21 @@ function(_ffmpeg_configure_defaults)
 
     ffmpeg_get_list(names LIBRARY_LIST)
     ffmpeg_enable_weak(${names})
-    ffmpeg_get_list(names PROGRAM_LIST)
-    _ffmpeg_unsupported(${names})
+
+    # Other projects only need the libraries. The ones that were asked for are
+    # enabled already.
+    if(FFMPEG_IS_TOP_LEVEL)
+        ffmpeg_get_list(names PROGRAM_LIST)
+        ffmpeg_enable_weak(${names})
+    endif()
+    ffmpeg_requested(ffplay ffplay)
+    if(ffplay)
+        ffmpeg_enable_weak(sdl2)
+    endif()
 
     ffmpeg_enable_weak(
         iamf
+        large_tests
         runtime_cpudetect
         safe_bitstream_reader
         swscale_alpha
@@ -1055,6 +1065,8 @@ macro(ffmpeg_configure)
     ffmpeg_configure_dependencies()
     # These need build steps that do not exist yet.
     _ffmpeg_unsupported(hardcoded_tables spirv_compiler)
+    # Needs zlib.
+    _ffmpeg_unsupported(resource_compression)
     _ffmpeg_configure_skipped()
 
     if(NOT _ffmpeg_asm)
