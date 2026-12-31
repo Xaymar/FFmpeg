@@ -412,9 +412,43 @@ function(_ffmpeg_dependency_sdl2)
     endif()
 endfunction()
 
+# Some libraries change the license of FFmpeg, which has to be allowed first. See
+# die_license_disabled() in configure.
+function(_ffmpeg_dependency_check_license)
+    foreach(entry IN ITEMS
+        gpl:EXTERNAL_LIBRARY_GPL_LIST gpl:EXTERNAL_LIBRARY_GPLV3_LIST
+        version3:EXTERNAL_LIBRARY_VERSION3_LIST version3:EXTERNAL_LIBRARY_GPLV3_LIST
+        nonfree:HWACCEL_LIBRARY_NONFREE_LIST
+    )
+        string(REPLACE ":" ";" entry "${entry}")
+        list(GET entry 0 license)
+        list(GET entry 1 list)
+        ffmpeg_enabled(allowed ${license})
+        ffmpeg_get_list(names ${list})
+        foreach(name IN LISTS names)
+            ffmpeg_enabled(enabled ${name})
+            if(enabled AND NOT allowed)
+                string(TOUPPER "${license}" option)
+                message(FATAL_ERROR "${name} changes the license of FFmpeg, which has to be allowed with -DENABLE_${option}=ON.")
+            endif()
+        endforeach()
+    endforeach()
+    # These are only a problem in combination with the GPL.
+    ffmpeg_enabled(gpl gpl)
+    ffmpeg_enabled(nonfree nonfree)
+    ffmpeg_get_list(names EXTERNAL_LIBRARY_NONFREE_LIST)
+    foreach(name IN LISTS names)
+        ffmpeg_enabled(enabled ${name})
+        if(enabled AND gpl AND NOT nonfree)
+            message(FATAL_ERROR "${name} is incompatible with the GPL, so the result can not be distributed. This has to be allowed with -DENABLE_NONFREE=ON.")
+        endif()
+    endforeach()
+endfunction()
+
 # Sets up all of the libraries that were enabled. Every supported library has
 # a function _ffmpeg_dependency_<name>().
 macro(ffmpeg_configure_dependencies)
+    _ffmpeg_dependency_check_license()
     # Part of the system, with checks in FFmpegConfigure.cmake.
     set(_ffmpeg_system
         appkit audiotoolbox avfoundation coreimage d3d11va d3d12va dxva2 iconv

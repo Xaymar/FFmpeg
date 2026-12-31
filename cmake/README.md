@@ -40,6 +40,7 @@ Features are controlled with `ENABLE_<NAME>` and `DISABLE_<NAME>`, using the nam
 | `ENABLE_FFPLAY`, `ENABLE_SDL2` | off | Build `ffplay` and the SDL output device. Either of them downloads SDL2 and builds it as a static library. |
 | `ENABLE_VULKAN` | off | Vulkan hardware acceleration, downloads the headers. |
 | `ENABLE_ZLIB`, `ENABLE_LIBOPUS`, ... | off | External libraries, see below. PNG needs `ENABLE_ZLIB`. |
+| `ENABLE_GPL`, `ENABLE_VERSION3`, `ENABLE_NONFREE` | off | Allow code and libraries under the GPL, licenses that need version 3 of the GPL or LGPL, and those that make it illegal to distribute the result. The license of FFmpeg changes accordingly. |
 | `FFMPEG_TESTS` | on, off as a subproject | Test programs and FATE. |
 | `FFMPEG_SEPARATE_DEBUG` | off | Move the debug information of the shared libraries and programs to files of their own, and install these too. See below. |
 | `FFMPEG_FRAMEWORKS` | off | Build the shared libraries as frameworks on macOS. |
