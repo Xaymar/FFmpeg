@@ -39,7 +39,7 @@ Features are controlled with `ENABLE_<NAME>` and `DISABLE_<NAME>`, using the nam
 | `ENABLE_FFMPEG`, `ENABLE_FFPROBE`, `DISABLE_...` | on, off as a subproject | Build `ffmpeg` and `ffprobe`. |
 | `ENABLE_FFPLAY`, `ENABLE_SDL2` | off | Build `ffplay` and the SDL output device. Either of them downloads SDL2 and builds it as a static library. |
 | `ENABLE_VULKAN` | off | Vulkan hardware acceleration, downloads the headers. |
-| `ENABLE_ZLIB`, `ENABLE_BZLIB`, `ENABLE_LZMA` | off | External libraries, see below. PNG needs `ENABLE_ZLIB`. |
+| `ENABLE_ZLIB`, `ENABLE_LIBOPUS`, ... | off | External libraries, see below. PNG needs `ENABLE_ZLIB`. |
 | `FFMPEG_TESTS` | on, off as a subproject | Test programs and FATE. |
 | `FFMPEG_SEPARATE_DEBUG` | off | Move the debug information of the shared libraries and programs to files of their own, and install these too. See below. |
 | `FFMPEG_FRAMEWORKS` | off | Build the shared libraries as frameworks on macOS. |
@@ -74,6 +74,9 @@ These are downloaded with [ExternalContent](https://github.com/Xaymar/cmake-exte
 | `ENABLE_ZLIB` | zlib 1.4 | PNG, APNG, EXR, Flash Screen Video and other codecs, compressed headers in MOV and Matroska, compressed HTTP |
 | `ENABLE_BZLIB` | bzip2 1.0.8 | Compressed tracks in Matroska |
 | `ENABLE_LZMA` | xz 5.8.5 | Compressed TIFF images |
+| `ENABLE_LIBDAV1D` | dav1d 1.6.0 | Decoding AV1 |
+| `ENABLE_LIBOPUS` | Opus 1.6.1 | Encoding and decoding Opus |
+| `ENABLE_LIBSVTAV1` | SVT-AV1 4.3.0 | Encoding AV1 |
 | `ENABLE_SDL2` | SDL 2.32.10 | `ffplay` and the SDL output device |
 | `ENABLE_VULKAN` | Vulkan headers 1.4.372 | Vulkan hardware acceleration |
 
