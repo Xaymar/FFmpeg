@@ -303,10 +303,21 @@ endfunction()
 
 function(_ffmpeg_dependency_libopus)
     ffmpeg_disabled(no_asm asm)
+    set(args "-DOPUS_DISABLE_INTRINSICS=${no_asm}")
+    if(WIN32 AND FFMPEG_ARCH STREQUAL "aarch64" AND NOT no_asm)
+        # It can only detect NEON for 32-bit ARM there. This is always available
+        # with 64 bit, so use the same definitions as its configure script does
+        # without the detection.
+        list(APPEND args
+            -DOPUS_MAY_HAVE_NEON=OFF
+            -DOPUS_PRESUME_NEON=ON
+            "-DCMAKE_C_FLAGS=${CMAKE_C_FLAGS} -DOPUS_ARM_MAY_HAVE_NEON_INTR"
+        )
+    endif()
     _ffmpeg_dependency_build(libopus
         GIT_URL "https://github.com/xiph/opus.git"
         GIT_REF "v1.6.1"
-        ARGS "-DOPUS_DISABLE_INTRINSICS=${no_asm}"
+        ARGS ${args}
     )
     _ffmpeg_dependency_target(libopus opus INCLUDE opus)
     _ffmpeg_dependency_system(system)
