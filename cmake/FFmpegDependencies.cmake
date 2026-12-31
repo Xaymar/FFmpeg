@@ -62,6 +62,30 @@ function(_ffmpeg_dependency_vulkan)
     set(FFMPEG_INCLUDE_DIRECTORIES "${FFMPEG_INCLUDE_DIRECTORIES}" PARENT_SCOPE)
 endfunction()
 
+# Finds the compiler for C++ that belongs to the one for C, which has to be the
+# same kind. FFmpeg itself does not use C++, but some of the libraries do.
+function(_ffmpeg_dependency_cxx_compiler OUT)
+    set(compiler "${CMAKE_CXX_COMPILER}")
+    if(NOT compiler AND MSVC)
+        # cl and clang-cl are used for both.
+        set(compiler "${CMAKE_C_COMPILER}")
+    elseif(NOT compiler)
+        get_filename_component(directory "${CMAKE_C_COMPILER}" DIRECTORY)
+        get_filename_component(name "${CMAKE_C_COMPILER}" NAME)
+        # Includes names like aarch64-linux-gnu-gcc-14 and clang-22.exe.
+        if(name MATCHES "^(.*-)?(clang|gcc|cc)(-[0-9.]+)?(\\.exe)?$")
+            set(cxx_clang "clang++")
+            set(cxx_gcc "g++")
+            set(cxx_cc "c++")
+            set(name "${CMAKE_MATCH_1}${cxx_${CMAKE_MATCH_2}}${CMAKE_MATCH_3}${CMAKE_MATCH_4}")
+            if(EXISTS "${directory}/${name}")
+                set(compiler "${directory}/${name}")
+            endif()
+        endif()
+    endif()
+    set(${OUT} "${compiler}" PARENT_SCOPE)
+endfunction()
+
 # Describes the toolchain to other projects that are built with CMake. Sets
 # <out> to the arguments to configure, and <out>_CONFIG to the type of the build.
 function(_ffmpeg_dependency_cmake_args OUT)
@@ -86,10 +110,21 @@ function(_ffmpeg_dependency_cmake_args OUT)
     endif()
     if(NOT CMAKE_GENERATOR MATCHES "Visual Studio|Xcode")
         list(APPEND args "-DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}")
+        _ffmpeg_dependency_cxx_compiler(cxx)
+        if(cxx)
+            list(APPEND args "-DCMAKE_CXX_COMPILER=${cxx}")
+        endif()
     endif()
+    # Those for C select the architecture, for example.
+    foreach(name IN ITEMS COMPILER_TARGET FLAGS)
+        if(NOT DEFINED CMAKE_CXX_${name})
+            set(CMAKE_CXX_${name} "${CMAKE_C_${name}}")
+        endif()
+    endforeach()
     foreach(name IN ITEMS
         CMAKE_ASM_COMPILER CMAKE_ASM_FLAGS CMAKE_ASM_NASM_COMPILER
-        CMAKE_C_COMPILER_TARGET CMAKE_C_FLAGS CMAKE_MAKE_PROGRAM
+        CMAKE_C_COMPILER_TARGET CMAKE_C_FLAGS CMAKE_CXX_COMPILER_TARGET
+        CMAKE_CXX_FLAGS CMAKE_MAKE_PROGRAM
         CMAKE_MSVC_RUNTIME_LIBRARY CMAKE_OSX_ARCHITECTURES
         CMAKE_OSX_DEPLOYMENT_TARGET CMAKE_OSX_SYSROOT CMAKE_RC_COMPILER
         CMAKE_SYSROOT CMAKE_TOOLCHAIN_FILE
