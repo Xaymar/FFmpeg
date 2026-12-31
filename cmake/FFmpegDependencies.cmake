@@ -102,6 +102,11 @@ function(_ffmpeg_dependency_cmake_args OUT)
         "-DCMAKE_POLICY_DEFAULT_CMP0141=NEW"
         "-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>"
     )
+    if(MSVC)
+        # CMake does not know how to select this for clang-cl as the assembler
+        # for arm64, and fails.
+        list(APPEND args "-DCMAKE_ASM_COMPILE_OPTIONS_MSVC_DEBUG_INFORMATION_FORMAT_Embedded=")
+    endif()
     if(CMAKE_GENERATOR_PLATFORM)
         list(APPEND args -A "${CMAKE_GENERATOR_PLATFORM}")
     endif()

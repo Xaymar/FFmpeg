@@ -61,12 +61,6 @@ elseif(ENABLE_ASM)
     else()
         enable_language(ASM)
     endif()
-    if(MSVC)
-        # CMake does not know how to select this for the assembler, and fails.
-        foreach(format IN ITEMS Embedded ProgramDatabase EditAndContinue)
-            set(CMAKE_ASM_COMPILE_OPTIONS_MSVC_DEBUG_INFORMATION_FORMAT_${format} "")
-        endforeach()
-    endif()
 endif()
 
 # config.h and config.asm
