@@ -107,6 +107,87 @@ function(_ffmpeg_dependency_cmake_args OUT)
     set(${OUT}_CONFIG "${type}" PARENT_SCOPE)
 endfunction()
 
+# _ffmpeg_dependency_build(<name> [ARGS <arg>...] <source>...)
+# Downloads, builds and installs a library with CMake, <source> is passed on to
+# ExternalContent. Sets <name>_INSTALL_PATH.
+function(_ffmpeg_dependency_build NAME)
+    cmake_parse_arguments(PARSE_ARGV 1 ARG "" "DOWNLOAD_HASH" "ARGS")
+    _ffmpeg_load_externalcontent()
+    _ffmpeg_dependency_cmake_args(args)
+    list(APPEND args
+        # The shared libraries of FFmpeg contain these.
+        "-DCMAKE_POSITION_INDEPENDENT_CODE=ON"
+        ${ARG_ARGS}
+    )
+    set(source ${ARG_UNPARSED_ARGUMENTS})
+    if(ARG_DOWNLOAD_HASH)
+        list(APPEND source DOWNLOAD_HASH "SHA256\\;${ARG_DOWNLOAD_HASH}")
+    endif()
+
+    ExternalContent(
+        NAME "${NAME}"
+        ${source}
+        CONFIGURE_ARGS ${args}
+        BUILD_ARGS --config "${args_CONFIG}" --parallel
+        INSTALL_ARGS --config "${args_CONFIG}"
+    )
+    set(${NAME}_INSTALL_PATH "${${NAME}_INSTALL_PATH}" PARENT_SCOPE)
+endfunction()
+
+# _ffmpeg_dependency_target(<name> <file name>... [DEFINITIONS <definition>...])
+# Creates the target FFmpeg::<name> for a static library that was built with
+# _ffmpeg_dependency_build(), and installs it along with those of FFmpeg.
+macro(_ffmpeg_dependency_target NAME)
+    _ffmpeg_dependency_add_target(${NAME} ${ARGN})
+    list(APPEND FFMPEG_INCLUDE_DIRECTORIES "${${NAME}_INSTALL_PATH}/include")
+    set(FFMPEG_INCLUDE_DIRECTORIES "${FFMPEG_INCLUDE_DIRECTORIES}" PARENT_SCOPE)
+endmacro()
+
+function(_ffmpeg_dependency_add_target NAME)
+    cmake_parse_arguments(PARSE_ARGV 1 ARG "" "" "DEFINITIONS")
+    set(names ${ARG_UNPARSED_ARGUMENTS})
+    if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+        # Some projects add a suffix. Do not use the file of another build type.
+        list(TRANSFORM names APPEND "d" OUTPUT_VARIABLE debug)
+        list(PREPEND names ${debug})
+    endif()
+    find_library(file NAMES ${names} PATHS "${${NAME}_INSTALL_PATH}/lib" NO_DEFAULT_PATH NO_CACHE)
+    if(NOT file)
+        message(FATAL_ERROR "${NAME} could not be built, see above.")
+    endif()
+    add_library(FFmpeg::${NAME} STATIC IMPORTED GLOBAL)
+    set_target_properties(FFmpeg::${NAME} PROPERTIES
+        IMPORTED_LOCATION "${file}"
+        INTERFACE_INCLUDE_DIRECTORIES "${${NAME}_INSTALL_PATH}/include"
+        INTERFACE_COMPILE_DEFINITIONS "${ARG_DEFINITIONS}"
+    )
+    # Only needed to link to the static libraries. Has a directory of its own, as
+    # the system may have the same library.
+    ffmpeg_enabled(static static)
+    if(static)
+        install(FILES "${file}" DESTINATION "${CMAKE_INSTALL_LIBDIR}/ffmpeg" COMPONENT Development)
+        set_property(GLOBAL APPEND PROPERTY FFMPEG_DEPENDENCY_TARGETS "${NAME}")
+    endif()
+endfunction()
+
+function(_ffmpeg_dependency_zlib)
+    set(version "1.4")
+    _ffmpeg_dependency_build(zlib
+        DOWNLOAD_URL "https://github.com/madler/zlib/releases/download/v${version}/zlib-${version}.tar.gz"
+        DOWNLOAD_HASH "02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584"
+        BUILDSYSTEM_SUFFIX "zlib-${version}/"
+        ARGS
+            -DZLIB_BUILD_SHARED=OFF
+            -DZLIB_BUILD_TESTING=OFF
+    )
+    # The name depends on the system and the compiler.
+    _ffmpeg_dependency_target(zlib z zs libzs)
+    ffmpeg_check_lib(zlib zlib.h zlibVersion FFmpeg::zlib)
+    ffmpeg_check_run(zlib_gzip "#include <zlib.h>\nint main(void) { return (zlibCompileFlags() & (1 << 17)) != 0; }" LIBRARIES FFmpeg::zlib)
+    list(APPEND FFMPEG_DEFINITIONS ZLIB_CONST)
+    set(FFMPEG_DEFINITIONS "${FFMPEG_DEFINITIONS}" PARENT_SCOPE)
+endfunction()
+
 # Only used by ffplay, so this is always a static library.
 function(_ffmpeg_dependency_sdl2)
     _ffmpeg_load_externalcontent()
