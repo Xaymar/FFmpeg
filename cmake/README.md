@@ -75,11 +75,13 @@ These are downloaded with [ExternalContent](https://github.com/Xaymar/cmake-exte
 | `ENABLE_ZLIB` | zlib 1.4 | PNG, APNG, EXR, Flash Screen Video and other codecs, compressed headers in MOV and Matroska, compressed HTTP |
 | `ENABLE_BZLIB` | bzip2 1.0.8 | Compressed tracks in Matroska |
 | `ENABLE_LZMA` | xz 5.8.5 | Compressed TIFF images |
+| `ENABLE_LIBAOM` | libaom 3.15.3 | Encoding and decoding AV1, needs Perl |
 | `ENABLE_LIBDAV1D` | dav1d 1.6.0 | Decoding AV1 |
 | `ENABLE_LIBMP3LAME` | LAME 3.100 | Encoding MP3 |
 | `ENABLE_LIBOPUS` | Opus 1.6.1 | Encoding and decoding Opus |
 | `ENABLE_LIBSVTAV1` | SVT-AV1 4.3.0 | Encoding AV1 |
 | `ENABLE_LIBVORBIS` | Vorbis 1.3.7 with Ogg 1.3.6 | Encoding and decoding Vorbis |
+| `ENABLE_LIBVPX` | libvpx 1.17.0 | Encoding and decoding VP8 and VP9 with 8, 10 and 12 bit, needs Perl |
 | `ENABLE_LIBWEBP` | WebP 1.6.0 | Encoding WebP, including animations |
 | `ENABLE_LIBX264` | x264, build 165 | Encoding H.264 with 8 and 10 bit, needs `ENABLE_GPL` |
 | `ENABLE_LIBX265` | x265 4.2 | Encoding H.265 with 8, 10 and 12 bit, needs `ENABLE_GPL` |
@@ -89,6 +91,8 @@ These are downloaded with [ExternalContent](https://github.com/Xaymar/cmake-exte
 They are always static libraries, which become a part of the shared libraries of FFmpeg. The static libraries of FFmpeg need them to link a program, so they are installed to `lib/ffmpeg`, where both `find_package(FFmpeg)` and pkg-config find them.
 
 SVT-AV1 and x265 have no assembly when they are built with `cl` for arm64, which can not compile it, and so they are a lot slower. `clang-cl` can.
+
+libaom and libvpx need Perl to create some of their files. On Windows, the one that comes with Git is used if there is no other.
 
 x265 is written in C++, so FFmpeg also needs the C++ runtime then. With llvm-mingw it is linked statically.
 
