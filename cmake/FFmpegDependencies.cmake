@@ -284,7 +284,8 @@ function(_ffmpeg_dependency_libsvtav1)
         ffmpeg_enabled(asm x86asm)
     endif()
     set(c_only ON)
-    if(asm)
+    # cl can not compile the code for NEON, which is written for GCC and Clang.
+    if(asm AND NOT (FFMPEG_ARCH STREQUAL "aarch64" AND CMAKE_C_COMPILER_ID STREQUAL "MSVC"))
         set(c_only OFF)
     endif()
     _ffmpeg_dependency_build(libsvtav1

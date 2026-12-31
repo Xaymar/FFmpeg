@@ -82,6 +82,8 @@ These are downloaded with [ExternalContent](https://github.com/Xaymar/cmake-exte
 
 They are always static libraries, which become a part of the shared libraries of FFmpeg. The static libraries of FFmpeg need them to link a program, so they are installed to `lib/ffmpeg`, where both `find_package(FFmpeg)` and pkg-config find them.
 
+SVT-AV1 has no assembly when it is built with `cl` for arm64, which can not compile it, and so it is a lot slower. `clang-cl` can.
+
 To add another one, write a function `_ffmpeg_dependency_<name>()` in `FFmpegDependencies.cmake`, using the name from `configure`. A library that has no build system for CMake needs a `CMakeLists.txt` in `cmake/dependencies/<name>`.
 
 SDL2 loads the libraries for windows and sound when it is used, but needs their headers to be built. On Debian and Ubuntu, these are `libx11-dev libxext-dev libxcursor-dev libxi-dev libxrandr-dev libxss-dev libxkbcommon-dev libwayland-dev wayland-protocols libdecor-0-dev libegl-dev libasound2-dev libpulse-dev`. Whatever is missing is left out, with a warning if nothing is left.
