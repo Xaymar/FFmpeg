@@ -61,6 +61,12 @@ elseif(ENABLE_ASM)
     else()
         enable_language(ASM)
     endif()
+    if(MSVC)
+        # CMake does not know how to select this for the assembler, and fails.
+        foreach(format IN ITEMS Embedded ProgramDatabase EditAndContinue)
+            set(CMAKE_ASM_COMPILE_OPTIONS_MSVC_DEBUG_INFORMATION_FORMAT_${format} "")
+        endforeach()
+    endif()
 endif()
 
 # config.h and config.asm
@@ -142,6 +148,8 @@ function(check_assembler NAME CODE)
         # CMake needs C code to get the rules for clang-cl right.
         file(WRITE "${directory}/empty.c" "int empty;\n")
         set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
+        # Not supported for the assembler.
+        set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "")
         try_compile(TRY_${NAME} "${directory}/${NAME}"
             SOURCES "${directory}/${NAME}.S" "${directory}/empty.c"
         )
