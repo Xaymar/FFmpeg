@@ -80,6 +80,7 @@ These are downloaded with [ExternalContent](https://github.com/Xaymar/cmake-exte
 | `ENABLE_LIBOPUS` | Opus 1.6.1 | Encoding and decoding Opus |
 | `ENABLE_LIBSVTAV1` | SVT-AV1 4.3.0 | Encoding AV1 |
 | `ENABLE_LIBVORBIS` | Vorbis 1.3.7 with Ogg 1.3.6 | Encoding and decoding Vorbis |
+| `ENABLE_LIBWEBP` | WebP 1.6.0 | Encoding WebP, including animations |
 | `ENABLE_LIBX264` | x264, build 165 | Encoding H.264 with 8 and 10 bit, needs `ENABLE_GPL` |
 | `ENABLE_LIBX265` | x265 4.2 | Encoding H.265 with 8, 10 and 12 bit, needs `ENABLE_GPL` |
 | `ENABLE_SDL2` | SDL 2.32.10 | `ffplay` and the SDL output device |

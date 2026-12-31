@@ -458,6 +458,28 @@ function(_ffmpeg_dependency_libvorbis)
         FFmpeg::libvorbisenc FFmpeg::libvorbis FFmpeg::libogg ${system})
 endfunction()
 
+function(_ffmpeg_dependency_libwebp)
+    ffmpeg_enabled(asm asm)
+    _ffmpeg_dependency_build(libwebp
+        GIT_URL "https://github.com/webmproject/libwebp.git"
+        GIT_REF "v1.6.0"
+        ARGS -DBUILD_SHARED_LIBS=OFF "-DWEBP_ENABLE_SIMD=${asm}"
+    )
+    set(libsharpyuv_INSTALL_PATH "${libwebp_INSTALL_PATH}")
+    set(libwebpmux_INSTALL_PATH "${libwebp_INSTALL_PATH}")
+    # The names depend on the compiler.
+    _ffmpeg_dependency_target(libsharpyuv sharpyuv libsharpyuv)
+    _ffmpeg_dependency_target(libwebp webp libwebp)
+    _ffmpeg_dependency_target(libwebpmux webpmux libwebpmux)
+    _ffmpeg_dependency_system(system)
+    set(libraries FFmpeg::libwebp FFmpeg::libsharpyuv ${system})
+    ffmpeg_check_lib(libwebp webp/encode.h WebPGetEncoderVersion ${libraries})
+    ffmpeg_enabled(anim libwebp_anim_encoder)
+    if(anim)
+        ffmpeg_check_lib(libwebp_anim_encoder webp/mux.h WebPAnimEncoderOptionsInit FFmpeg::libwebpmux ${libraries})
+    endif()
+endfunction()
+
 function(_ffmpeg_dependency_libx264)
     ffmpeg_enabled(asm asm)
     if(FFMPEG_ARCH STREQUAL "x86")
