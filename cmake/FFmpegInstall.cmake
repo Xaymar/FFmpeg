@@ -28,10 +28,20 @@ foreach(library IN LISTS FFMPEG_LIBRARIES)
 endforeach()
 ffmpeg_enabled(FFMPEG_PACKAGE_THREADS pthreads)
 
+# External libraries that the static libraries need, as <name>=<file>.
+set(FFMPEG_PACKAGE_DEPENDENCIES "")
+get_property(dependencies GLOBAL PROPERTY FFMPEG_DEPENDENCY_TARGETS)
+foreach(name IN LISTS dependencies)
+    get_target_property(file FFmpeg::${name} IMPORTED_LOCATION)
+    get_filename_component(file "${file}" NAME)
+    list(APPEND FFMPEG_PACKAGE_DEPENDENCIES "${name}=${file}")
+endforeach()
+
 configure_package_config_file(
     "${FFMPEG_SOURCE_DIR}/cmake/FFmpegConfig.cmake.in"
     "${FFMPEG_BINARY_DIR}/FFmpegConfig.cmake"
     INSTALL_DESTINATION "${FFMPEG_PACKAGE_DIR}"
+    PATH_VARS CMAKE_INSTALL_LIBDIR
 )
 file(STRINGS "${FFMPEG_SOURCE_DIR}/RELEASE" version LIMIT_COUNT 1)
 string(REGEX MATCH "^[0-9.]*[0-9]" version "${version}")

@@ -1065,7 +1065,7 @@ macro(ffmpeg_configure)
     ffmpeg_configure_dependencies()
     # These need build steps that do not exist yet.
     _ffmpeg_unsupported(hardcoded_tables spirv_compiler)
-    # Needs zlib.
+    # Not implemented in GenerateResource.cmake yet.
     _ffmpeg_unsupported(resource_compression)
     _ffmpeg_configure_skipped()
 

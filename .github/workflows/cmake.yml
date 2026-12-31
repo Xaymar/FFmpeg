@@ -105,6 +105,7 @@ jobs:
       - name: Configure
         run: >-
           cmake -G Ninja -B build -DCMAKE_C_COMPILER=${{ matrix.cc }} -DENABLE_SHARED=ON -DENABLE_VULKAN=ON -DENABLE_FFPLAY=ON --log-level=VERBOSE
+          -DENABLE_ZLIB=ON -DENABLE_BZLIB=ON -DENABLE_LZMA=ON
           ${{ matrix.package && '-DCMAKE_BUILD_TYPE=RelWithDebInfo -DENABLE_STATIC=OFF -DFFMPEG_SEPARATE_DEBUG=ON' || '-DCMAKE_BUILD_TYPE=Release -DENABLE_STATIC=ON' }}
           ${{ runner.os == 'Linux' && '-DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBDIR=lib' || '' }}
           ${{ runner.os == 'macOS' && '-DFFMPEG_FRAMEWORKS=ON' || '' }}
