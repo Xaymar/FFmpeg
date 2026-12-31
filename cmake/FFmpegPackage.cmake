@@ -16,14 +16,15 @@
 
 # Creates packages with CPack, in the format that is used on the system.
 #
-# Archives contain everything that is needed to use the libraries, with the debug
-# information in a second archive that is extracted to the same place. Debian
-# packages are split into the libraries, development files and debug information.
+# Archives contain the programs and everything that is needed to use the libraries,
+# with the debug information in a second archive that is extracted to the same
+# place. Debian packages are split into the programs, libraries, development files
+# and debug information.
 
 set(CPACK_PACKAGE_NAME "ffmpeg")
 set(CPACK_PACKAGE_VENDOR "FFmpeg")
 set(CPACK_PACKAGE_HOMEPAGE_URL "https://ffmpeg.org/")
-set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Libraries to decode, encode, filter, mux and demux audio and video")
+set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Programs and libraries to decode, encode, filter, mux and demux audio and video")
 set(CPACK_VERBATIM_VARIABLES ON)
 
 # Development versions come before the release that they are going to be.
@@ -67,6 +68,13 @@ if(license MATCHES "^(L?GPL) version ([0-9.]+)")
 endif()
 
 set(CPACK_COMPONENTS_ALL Runtime Development)
+ffmpeg_get_list(programs PROGRAM_LIST)
+foreach(program IN LISTS programs)
+    if(TARGET ${program})
+        list(APPEND CPACK_COMPONENTS_ALL Programs)
+        break()
+    endif()
+endforeach()
 if(FFMPEG_SEPARATE_DEBUG)
     list(APPEND CPACK_COMPONENTS_ALL Debug)
 endif()
@@ -105,6 +113,16 @@ if(CPACK_GENERATOR STREQUAL "DEB")
     set(CPACK_DEBIAN_PACKAGE_GENERATE_SHLIBS_POLICY ">=")
     set(CPACK_COMPONENT_RUNTIME_DESCRIPTION "Shared libraries.")
 
+    # The libraries are found through their package.
+    set(CPACK_DEBIAN_PROGRAMS_PACKAGE_NAME "ffmpeg-programs")
+    set(CPACK_DEBIAN_PROGRAMS_PACKAGE_SECTION "video")
+    set(CPACK_DEBIAN_PROGRAMS_PACKAGE_DEPENDS "ffmpeg-libs ${depends}")
+    set(CPACK_DEBIAN_PROGRAMS_PACKAGE_PROVIDES "ffmpeg")
+    set(CPACK_DEBIAN_PROGRAMS_PACKAGE_CONFLICTS "ffmpeg")
+    set(CPACK_DEBIAN_PROGRAMS_PACKAGE_REPLACES "ffmpeg")
+    set(CPACK_DEBIAN_PROGRAMS_PACKAGE_SHLIBDEPS ON)
+    set(CPACK_COMPONENT_PROGRAMS_DESCRIPTION "Command line programs.")
+
     set(CPACK_DEBIAN_DEVELOPMENT_PACKAGE_NAME "ffmpeg-libs-dev")
     set(CPACK_DEBIAN_DEVELOPMENT_PACKAGE_SECTION "libdevel")
     set(CPACK_DEBIAN_DEVELOPMENT_PACKAGE_DEPENDS "ffmpeg-libs ${depends}")
@@ -114,10 +132,10 @@ if(CPACK_GENERATOR STREQUAL "DEB")
     set(CPACK_DEBIAN_DEBUG_PACKAGE_NAME "ffmpeg-libs-dbgsym")
     set(CPACK_DEBIAN_DEBUG_PACKAGE_SECTION "debug")
     set(CPACK_DEBIAN_DEBUG_PACKAGE_DEPENDS "ffmpeg-libs ${depends}")
-    set(CPACK_COMPONENT_DEBUG_DESCRIPTION "Debug information for ffmpeg-libs.")
+    set(CPACK_COMPONENT_DEBUG_DESCRIPTION "Debug information for the libraries and programs.")
 
     if(license_file)
-        foreach(package IN ITEMS Runtime Development Debug)
+        foreach(package IN LISTS CPACK_COMPONENTS_ALL)
             string(TOUPPER "${package}" name)
             install(FILES "${license_file}" RENAME copyright
                 DESTINATION "share/doc/${CPACK_DEBIAN_${name}_PACKAGE_NAME}" COMPONENT ${package}
@@ -128,6 +146,7 @@ else()
     set(CPACK_ARCHIVE_COMPONENT_INSTALL ON)
     set(CPACK_COMPONENTS_GROUPING ONE_PER_GROUP)
     set(CPACK_COMPONENT_INCLUDE_TOPLEVEL_DIRECTORY ON)
+    set(CPACK_COMPONENT_PROGRAMS_GROUP main)
     set(CPACK_COMPONENT_RUNTIME_GROUP main)
     set(CPACK_COMPONENT_DEVELOPMENT_GROUP main)
     set(CPACK_COMPONENT_DEBUG_GROUP debug)
