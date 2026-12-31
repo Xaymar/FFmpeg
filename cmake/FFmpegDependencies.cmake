@@ -171,6 +171,37 @@ function(_ffmpeg_dependency_check_compiler NAME)
     endforeach()
 endfunction()
 
+# Tries to download the source code a few times, as one of the many servers may
+# not respond. ExternalContent continues with what this downloaded, and reports
+# the error if it still failed.
+function(_ffmpeg_dependency_download NAME)
+    cmake_parse_arguments(PARSE_ARGV 1 ARG "" "GIT_URL;GIT_REF;DOWNLOAD_URL;DOWNLOAD_HASH" "")
+    set(directory "${CMAKE_BINARY_DIR}/ExternalContentFiles")
+    if(EXISTS "${directory}/${NAME}.src")
+        return()
+    endif()
+    foreach(delay IN ITEMS 5 20)
+        if(ARG_GIT_URL)
+            ExternalContent(NAME "${NAME}" GIT_URL "${ARG_GIT_URL}" GIT_REF "${ARG_GIT_REF}"
+                SKIP_CONFIGURE SKIP_BUILD SKIP_INSTALL
+            )
+            if(EXISTS "${directory}/${NAME}.src/.git")
+                return()
+            endif()
+        else()
+            get_filename_component(file "${ARG_DOWNLOAD_URL}" NAME)
+            set(file "${directory}/${NAME}.tmp/${file}")
+            file(DOWNLOAD "${ARG_DOWNLOAD_URL}" "${file}" STATUS status)
+            if(status MATCHES "^0;")
+                return()
+            endif()
+            file(REMOVE "${file}")
+        endif()
+        message(STATUS "${NAME} could not be downloaded, trying again in ${delay} seconds.")
+        execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep ${delay})
+    endforeach()
+endfunction()
+
 # _ffmpeg_dependency_build(<name> [ARGS <arg>...] <source>...)
 # Downloads, builds and installs a library with CMake, <source> is passed on to
 # ExternalContent. Projects without a build system for CMake use the one in
@@ -194,6 +225,7 @@ function(_ffmpeg_dependency_build NAME)
     set(subdirectory "${ARG_BUILDSYSTEM_SUFFIX}")
     set(directory "${FFMPEG_SOURCE_DIR}/cmake/dependencies/${NAME}")
     if(EXISTS "${directory}/CMakeLists.txt")
+        _ffmpeg_dependency_download("${NAME}-source" ${source})
         ExternalContent(NAME "${NAME}-source" ${source} SKIP_CONFIGURE SKIP_BUILD SKIP_INSTALL)
         # Builds it again if one of the files changes.
         set(hash "")
@@ -208,6 +240,8 @@ function(_ffmpeg_dependency_build NAME)
         list(APPEND args "-DSOURCE_DIR=${${NAME}-source_SOURCE_PATH}${suffix}" "-DBUILD_FILE_HASH=${hash}")
         set(source SKIP_DOWNLOAD SOURCE_PATH "${directory}")
         set(subdirectory "")
+    else()
+        _ffmpeg_dependency_download("${NAME}" ${source})
     endif()
     ExternalContent(
         NAME "${NAME}"
