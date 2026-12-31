@@ -88,6 +88,7 @@ function(_ffmpeg_dependency_cmake_args OUT)
         list(APPEND args "-DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}")
     endif()
     foreach(name IN ITEMS
+        CMAKE_ASM_COMPILER CMAKE_ASM_FLAGS CMAKE_ASM_NASM_COMPILER
         CMAKE_C_COMPILER_TARGET CMAKE_C_FLAGS CMAKE_MAKE_PROGRAM
         CMAKE_MSVC_RUNTIME_LIBRARY CMAKE_OSX_ARCHITECTURES
         CMAKE_OSX_DEPLOYMENT_TARGET CMAKE_OSX_SYSROOT CMAKE_RC_COMPILER
@@ -144,17 +145,19 @@ function(_ffmpeg_dependency_build NAME)
     set(${NAME}_INSTALL_PATH "${${NAME}_INSTALL_PATH}" PARENT_SCOPE)
 endfunction()
 
-# _ffmpeg_dependency_target(<name> <file name>... [DEFINITIONS <definition>...])
+# _ffmpeg_dependency_target(<name> <file name>... [INCLUDE <directory>]
+#                           [DEFINITIONS <definition>...])
 # Creates the target FFmpeg::<name> for a static library that was built with
 # _ffmpeg_dependency_build(), and installs it along with those of FFmpeg.
 macro(_ffmpeg_dependency_target NAME)
     _ffmpeg_dependency_add_target(${NAME} ${ARGN})
-    list(APPEND FFMPEG_INCLUDE_DIRECTORIES "${${NAME}_INSTALL_PATH}/include")
+    get_target_property(_ffmpeg_include FFmpeg::${NAME} INTERFACE_INCLUDE_DIRECTORIES)
+    list(APPEND FFMPEG_INCLUDE_DIRECTORIES "${_ffmpeg_include}")
     set(FFMPEG_INCLUDE_DIRECTORIES "${FFMPEG_INCLUDE_DIRECTORIES}" PARENT_SCOPE)
 endmacro()
 
 function(_ffmpeg_dependency_add_target NAME)
-    cmake_parse_arguments(PARSE_ARGV 1 ARG "" "" "DEFINITIONS")
+    cmake_parse_arguments(PARSE_ARGV 1 ARG "" "INCLUDE" "DEFINITIONS")
     set(names ${ARG_UNPARSED_ARGUMENTS})
     if(CMAKE_BUILD_TYPE STREQUAL "Debug")
         # Some projects add a suffix. Do not use the file of another build type.
@@ -165,10 +168,14 @@ function(_ffmpeg_dependency_add_target NAME)
     if(NOT file)
         message(FATAL_ERROR "${NAME} could not be built, see above.")
     endif()
+    set(include "${${NAME}_INSTALL_PATH}/include")
+    if(ARG_INCLUDE)
+        string(APPEND include "/${ARG_INCLUDE}")
+    endif()
     add_library(FFmpeg::${NAME} STATIC IMPORTED GLOBAL)
     set_target_properties(FFmpeg::${NAME} PROPERTIES
         IMPORTED_LOCATION "${file}"
-        INTERFACE_INCLUDE_DIRECTORIES "${${NAME}_INSTALL_PATH}/include"
+        INTERFACE_INCLUDE_DIRECTORIES "${include}"
         INTERFACE_COMPILE_DEFINITIONS "${ARG_DEFINITIONS}"
     )
     # Only needed to link to the static libraries. Has a directory of its own, as
@@ -229,6 +236,34 @@ function(_ffmpeg_dependency_lzma)
     )
     _ffmpeg_dependency_target(lzma lzma DEFINITIONS LZMA_API_STATIC)
     ffmpeg_check_lib(lzma lzma.h lzma_version_number FFmpeg::lzma)
+endfunction()
+
+# Libraries of the system that most of the others need.
+function(_ffmpeg_dependency_system OUT)
+    set(result "")
+    if(NOT WIN32)
+        if(NOT APPLE)
+            list(APPEND result m)
+        endif()
+        find_package(Threads REQUIRED)
+        list(APPEND result Threads::Threads)
+    endif()
+    set(${OUT} "${result}" PARENT_SCOPE)
+endfunction()
+
+function(_ffmpeg_dependency_libdav1d)
+    ffmpeg_enabled(asm asm)
+    if(FFMPEG_ARCH STREQUAL "x86")
+        ffmpeg_enabled(asm x86asm)
+    endif()
+    _ffmpeg_dependency_build(libdav1d
+        GIT_URL "https://github.com/videolan/dav1d.git"
+        GIT_REF "1.6.0"
+        ARGS "-DENABLE_ASM=${asm}"
+    )
+    _ffmpeg_dependency_target(libdav1d dav1d)
+    _ffmpeg_dependency_system(system)
+    ffmpeg_check_lib(libdav1d dav1d/dav1d.h dav1d_version FFmpeg::libdav1d ${system})
 endfunction()
 
 # Only used by ffplay, so this is always a static library.
