@@ -339,6 +339,13 @@ function(_ffmpeg_dependency_libsvtav1)
     if(asm AND NOT (FFMPEG_ARCH STREQUAL "aarch64" AND CMAKE_C_COMPILER_ID STREQUAL "MSVC"))
         set(c_only OFF)
     endif()
+    set(args "-DCOMPILE_C_ONLY=${c_only}")
+    if(NOT c_only AND FFMPEG_ARCH STREQUAL "aarch64" AND MSVC)
+        # It adds options that clang-cl ignores with a warning, which makes the
+        # checks for the extensions fail. One of them is needed to get the same
+        # results as on x86-64.
+        list(APPEND args "-DCMAKE_C_FLAGS=${CMAKE_C_FLAGS} -Wno-unknown-argument /clang:-ffp-contract=off")
+    endif()
     _ffmpeg_dependency_build(libsvtav1
         GIT_URL "https://gitlab.com/AOMediaCodec/SVT-AV1.git"
         GIT_REF "v4.3.0"
@@ -346,7 +353,7 @@ function(_ffmpeg_dependency_libsvtav1)
             -DBUILD_APPS=OFF
             -DBUILD_SHARED_LIBS=OFF
             -DBUILD_TESTING=OFF
-            "-DCOMPILE_C_ONLY=${c_only}"
+            ${args}
             # Only the same compiler could use the library otherwise.
             -DSVT_AV1_LTO=OFF
     )
