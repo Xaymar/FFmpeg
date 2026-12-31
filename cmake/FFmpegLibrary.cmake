@@ -21,8 +21,11 @@ include_guard(GLOBAL)
 include(FFmpegFate)
 include(FFmpegMakefile)
 
-# Applies the flags that are common to all of FFmpeg.
+# ffmpeg_target_defaults(<target> [PROGRAM])
+# Applies the flags that are common to all of FFmpeg. The programs only use the
+# public API of the libraries, unlike the tests.
 function(ffmpeg_target_defaults TARGET)
+    cmake_parse_arguments(PARSE_ARGV 1 ARG "PROGRAM" "" "")
     set(c "$<COMPILE_LANGUAGE:C,OBJC>")
     set(not_nasm "$<NOT:$<COMPILE_LANGUAGE:ASM_NASM>>")
     set(nasm "$<COMPILE_LANGUAGE:ASM_NASM>")
@@ -40,7 +43,9 @@ function(ffmpeg_target_defaults TARGET)
     foreach(definition IN LISTS FFMPEG_DEFINITIONS)
         target_compile_definitions(${TARGET} PRIVATE "$<${not_nasm}:${definition}>")
     endforeach()
-    target_compile_definitions(${TARGET} PRIVATE "$<${c}:HAVE_AV_CONFIG_H>")
+    if(NOT ARG_PROGRAM)
+        target_compile_definitions(${TARGET} PRIVATE "$<${c}:HAVE_AV_CONFIG_H>")
+    endif()
     foreach(flag IN LISTS FFMPEG_C_FLAGS FFMPEG_WARNING_FLAGS)
         target_compile_options(${TARGET} PRIVATE "$<${c}:${flag}>")
     endforeach()
@@ -232,22 +237,23 @@ function(_ffmpeg_library_usage TARGET)
     )
 endfunction()
 
-# Moves the debug information of a shared library into a file of its own, in the
-# format and place where the debuggers of the system expect it.
-function(_ffmpeg_separate_debug TARGET NAME MAJOR)
+# Moves the debug information of a shared library or a program into a file of
+# its own, in the format and place where the debuggers of the system expect it.
+# This is relative to where the library or program is installed to.
+function(ffmpeg_separate_debug TARGET DIRECTORY)
     if(WIN32)
         # The linker already writes a PDB file. Debuggers search for it next to
-        # the library, so there is no need to store the path of the build.
+        # the binary, so there is no need to store the path of the build.
         if(MSVC)
             target_link_options(${TARGET} PRIVATE "LINKER:/PDBALTPATH:%_PDB%")
         endif()
-        install(FILES "$<TARGET_FILE_DIR:${TARGET}>/${NAME}-${MAJOR}.pdb"
-            DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT Debug
+        install(FILES "$<TARGET_FILE_DIR:${TARGET}>/$<TARGET_FILE_BASE_NAME:${TARGET}>.pdb"
+            DESTINATION "${DIRECTORY}" COMPONENT Debug
         )
         return()
     endif()
 
-    set(output "${CMAKE_CURRENT_BINARY_DIR}/debug")
+    set(output "${CMAKE_CURRENT_BINARY_DIR}/debug/${TARGET}")
     if(APPLE)
         find_program(FFMPEG_DSYMUTIL NAMES dsymutil REQUIRED)
         mark_as_advanced(FFMPEG_DSYMUTIL)
@@ -256,29 +262,29 @@ function(_ffmpeg_separate_debug TARGET NAME MAJOR)
         target_link_options(${TARGET} PRIVATE "LINKER:--build-id=sha1")
         set(tool "-DOBJCOPY=${CMAKE_OBJCOPY}")
     endif()
-    if(FFMPEG_FRAMEWORKS)
-        set(name "lib${NAME}.framework")
-        set(destination "${FFMPEG_INSTALL_FRAMEWORKDIR}")
+    get_target_property(framework ${TARGET} FRAMEWORK)
+    if(framework)
+        get_target_property(name ${TARGET} OUTPUT_NAME)
+        string(APPEND name ".framework")
     else()
         set(name "$<TARGET_FILE_NAME:${TARGET}>")
-        set(destination "${CMAKE_INSTALL_LIBDIR}")
     endif()
     add_custom_command(TARGET ${TARGET} POST_BUILD
         COMMAND "${CMAKE_COMMAND}"
-            "-DLIBRARY=$<TARGET_FILE:${TARGET}>" "-DNAME=${name}" "-DOUTPUT=${output}"
+            "-DBINARY=$<TARGET_FILE:${TARGET}>" "-DNAME=${name}" "-DOUTPUT=${output}"
             "-DSTRIP=${CMAKE_STRIP}" "${tool}"
             -P "${FFMPEG_SOURCE_DIR}/cmake/scripts/SeparateDebug.cmake"
-        COMMENT "Separating the debug information of lib${NAME}"
+        COMMENT "Separating the debug information of ${TARGET}"
         VERBATIM
     )
     if(APPLE)
-        install(DIRECTORY "${output}/${name}.dSYM" DESTINATION "${destination}" COMPONENT Debug)
+        install(DIRECTORY "${output}/${name}.dSYM" DESTINATION "${DIRECTORY}" COMPONENT Debug)
     elseif(CPACK_GENERATOR STREQUAL "DEB")
-        # For libraries that are part of the system.
+        # For files that are part of the system.
         install(DIRECTORY "${output}/build-id/" DESTINATION "lib/debug/.build-id" COMPONENT Debug)
     else()
-        # Found relative to the library, no matter where that is.
-        install(FILES "${output}/${name}.debug" DESTINATION "${destination}/.debug" COMPONENT Debug)
+        # Found relative to the binary, no matter where that is.
+        install(FILES "${output}/${name}.debug" DESTINATION "${DIRECTORY}/.debug" COMPONENT Debug)
     endif()
 endfunction()
 
@@ -571,7 +577,14 @@ function(ffmpeg_add_library NAME)
         _ffmpeg_export_symbols(${NAME}-shared ${NAME} ${version_MAJOR})
         _ffmpeg_library_usage(${NAME}-shared)
         if(FFMPEG_SEPARATE_DEBUG)
-            _ffmpeg_separate_debug(${NAME}-shared ${NAME} ${version_MAJOR})
+            if(WIN32)
+                set(destination "${CMAKE_INSTALL_BINDIR}")
+            elseif(FFMPEG_FRAMEWORKS)
+                set(destination "${FFMPEG_INSTALL_FRAMEWORKDIR}")
+            else()
+                set(destination "${CMAKE_INSTALL_LIBDIR}")
+            endif()
+            ffmpeg_separate_debug(${NAME}-shared "${destination}")
         endif()
         add_library(FFmpeg::${NAME}-shared ALIAS ${NAME}-shared)
         add_library(FFmpeg::${NAME} ALIAS ${NAME}-shared)
