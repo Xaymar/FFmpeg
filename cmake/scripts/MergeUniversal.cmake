@@ -18,8 +18,8 @@
 #
 # cmake -DINPUTS=<directory>,<directory> -DOUTPUT=<directory> -P MergeUniversal.cmake
 #
-# Everything but the binaries has to be the same in all of them. Frameworks are
-# signed again (ad hoc) if codesign is available, as they were changed.
+# Everything but the binaries has to be the same in all of them. Frameworks and
+# programs are signed again (ad hoc) if codesign is available, as they were changed.
 
 cmake_minimum_required(VERSION 3.21)
 
@@ -56,6 +56,7 @@ foreach(input IN LISTS names)
 endforeach()
 list(REMOVE_DUPLICATES files)
 
+set(programs "")
 foreach(file IN LISTS files)
     if(IS_SYMLINK "${OUTPUT}/${file}")
         continue()
@@ -94,14 +95,18 @@ foreach(file IN LISTS files)
     endif()
     message(STATUS "Merging ${file}")
     run("${LIPO}" -create ${existing} -output "${OUTPUT}/${file}")
+    if(NOT file MATCHES "\\.(framework|dSYM)/")
+        list(APPEND programs "${OUTPUT}/${file}")
+    endif()
 endforeach()
 
 if(CODESIGN)
     # All of the directories are listed, no matter the pattern.
     file(GLOB_RECURSE frameworks LIST_DIRECTORIES TRUE "${OUTPUT}/*")
     list(FILTER frameworks INCLUDE REGEX "\\.framework$")
-    foreach(framework IN LISTS frameworks)
-        run("${CODESIGN}" --force --sign - "${framework}")
-        run("${CODESIGN}" --verify --strict "${framework}")
+    # The frameworks first, the programs use them.
+    foreach(binary IN LISTS frameworks programs)
+        run("${CODESIGN}" --force --sign - "${binary}")
+        run("${CODESIGN}" --verify --strict "${binary}")
     endforeach()
 endif()
