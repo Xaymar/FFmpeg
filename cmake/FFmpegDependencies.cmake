@@ -207,6 +207,30 @@ function(_ffmpeg_dependency_bzlib)
     ffmpeg_check_lib(bzlib bzlib.h BZ2_bzlibVersion FFmpeg::bzlib)
 endfunction()
 
+function(_ffmpeg_dependency_lzma)
+    set(version "5.8.5")
+    # Only used to decompress TIFF images, which does not use threads.
+    _ffmpeg_dependency_build(lzma
+        DOWNLOAD_URL "https://github.com/tukaani-project/xz/releases/download/v${version}/xz-${version}.tar.gz"
+        DOWNLOAD_HASH "7393bd41ebac79c9817547f27b599a55db5574978f5902453f5a9e6665fec789"
+        BUILDSYSTEM_SUFFIX "xz-${version}/"
+        ARGS
+            -DBUILD_SHARED_LIBS=OFF
+            -DXZ_DOC=OFF
+            -DXZ_ENCODERS=
+            -DXZ_MICROLZMA_ENCODER=OFF
+            -DXZ_NLS=OFF
+            -DXZ_THREADS=no
+            -DXZ_TOOL_LZMADEC=OFF
+            -DXZ_TOOL_LZMAINFO=OFF
+            -DXZ_TOOL_SCRIPTS=OFF
+            -DXZ_TOOL_XZ=OFF
+            -DXZ_TOOL_XZDEC=OFF
+    )
+    _ffmpeg_dependency_target(lzma lzma DEFINITIONS LZMA_API_STATIC)
+    ffmpeg_check_lib(lzma lzma.h lzma_version_number FFmpeg::lzma)
+endfunction()
+
 # Only used by ffplay, so this is always a static library.
 function(_ffmpeg_dependency_sdl2)
     _ffmpeg_load_externalcontent()
