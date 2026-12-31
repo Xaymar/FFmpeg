@@ -153,7 +153,7 @@ endfunction()
 # ExternalContent. Projects without a build system for CMake use the one in
 # cmake/dependencies/<name>. Sets <name>_INSTALL_PATH.
 function(_ffmpeg_dependency_build NAME)
-    cmake_parse_arguments(PARSE_ARGV 1 ARG "" "DOWNLOAD_HASH" "ARGS")
+    cmake_parse_arguments(PARSE_ARGV 1 ARG "" "BUILDSYSTEM_SUFFIX;DOWNLOAD_HASH" "ARGS")
     _ffmpeg_load_externalcontent()
     _ffmpeg_dependency_cmake_args(args)
     list(APPEND args
@@ -166,6 +166,8 @@ function(_ffmpeg_dependency_build NAME)
         list(APPEND source DOWNLOAD_HASH "SHA256\\;${ARG_DOWNLOAD_HASH}")
     endif()
 
+    set(suffix "")
+    set(subdirectory "${ARG_BUILDSYSTEM_SUFFIX}")
     set(directory "${FFMPEG_SOURCE_DIR}/cmake/dependencies/${NAME}")
     if(EXISTS "${directory}/CMakeLists.txt")
         ExternalContent(NAME "${NAME}-source" ${source} SKIP_CONFIGURE SKIP_BUILD SKIP_INSTALL)
@@ -176,12 +178,17 @@ function(_ffmpeg_dependency_build NAME)
             file(SHA256 "${file}" file_hash)
             string(APPEND hash "${file_hash}")
         endforeach()
-        list(APPEND args "-DSOURCE_DIR=${${NAME}-source_SOURCE_PATH}" "-DBUILD_FILE_HASH=${hash}")
+        if(ARG_BUILDSYSTEM_SUFFIX)
+            string(REGEX REPLACE "/$" "" suffix "/${ARG_BUILDSYSTEM_SUFFIX}")
+        endif()
+        list(APPEND args "-DSOURCE_DIR=${${NAME}-source_SOURCE_PATH}${suffix}" "-DBUILD_FILE_HASH=${hash}")
         set(source SKIP_DOWNLOAD SOURCE_PATH "${directory}")
+        set(subdirectory "")
     endif()
     ExternalContent(
         NAME "${NAME}"
         ${source}
+        BUILDSYSTEM_SUFFIX "${subdirectory}"
         CONFIGURE_ARGS ${args}
         BUILD_ARGS --config "${args_CONFIG}" --parallel
         INSTALL_ARGS --config "${args_CONFIG}"
@@ -364,6 +371,29 @@ function(_ffmpeg_dependency_libsvtav1)
     _ffmpeg_dependency_target(libsvtav1 SvtAv1Enc INCLUDE svt-av1)
     _ffmpeg_dependency_system(system)
     ffmpeg_check_lib(libsvtav1 EbSvtAv1Enc.h svt_av1_enc_init_handle FFmpeg::libsvtav1 ${system})
+endfunction()
+
+function(_ffmpeg_dependency_libx264)
+    ffmpeg_enabled(asm asm)
+    if(FFMPEG_ARCH STREQUAL "x86")
+        ffmpeg_enabled(asm x86asm)
+    endif()
+    # There are no releases, this is from the branch "stable".
+    set(commit "b35605ace3ddf7c1a5d67a2eb553f034aef41d55")
+    _ffmpeg_dependency_build(libx264
+        DOWNLOAD_URL "https://code.videolan.org/videolan/x264/-/archive/${commit}/x264-${commit}.tar.gz"
+        DOWNLOAD_HASH "cd71a7515b0e9a012e1ac9b1f8415bebcaf6fc97d4db32286642ac4c0fbe24f9"
+        BUILDSYSTEM_SUFFIX "x264-${commit}/"
+        ARGS "-DENABLE_ASM=${asm}"
+    )
+    _ffmpeg_dependency_target(libx264 x264)
+    _ffmpeg_dependency_system(system)
+    ffmpeg_check_lib(libx264 "stdint.h;x264.h" x264_encoder_encode FFmpeg::libx264 ${system})
+    get_target_property(include FFmpeg::libx264 INTERFACE_INCLUDE_DIRECTORIES)
+    ffmpeg_check_condition(libx264_hdr10 "stdint.h;x264.h" "X264_BUILD >= 163" OPTIONS "-I${include}")
+    ffmpeg_check_condition(libx264_interlaced_420_8bit "stdint.h;x264.h"
+        "X264_INTERLACED && (X264_BIT_DEPTH == 0 || X264_BIT_DEPTH == 8) && (X264_CHROMA_FORMAT == 0 || X264_CHROMA_FORMAT == X264_CSP_I420)"
+        OPTIONS "-I${include}")
 endfunction()
 
 # Only used by ffplay, so this is always a static library.

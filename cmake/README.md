@@ -78,6 +78,7 @@ These are downloaded with [ExternalContent](https://github.com/Xaymar/cmake-exte
 | `ENABLE_LIBDAV1D` | dav1d 1.6.0 | Decoding AV1 |
 | `ENABLE_LIBOPUS` | Opus 1.6.1 | Encoding and decoding Opus |
 | `ENABLE_LIBSVTAV1` | SVT-AV1 4.3.0 | Encoding AV1 |
+| `ENABLE_LIBX264` | x264, build 165 | Encoding H.264 with 8 and 10 bit, needs `ENABLE_GPL` |
 | `ENABLE_SDL2` | SDL 2.32.10 | `ffplay` and the SDL output device |
 | `ENABLE_VULKAN` | Vulkan headers 1.4.372 | Vulkan hardware acceleration |
 
