@@ -379,6 +379,20 @@ function(_ffmpeg_dependency_libopus)
     ffmpeg_check_lib(libopus opus_multistream.h opus_multistream_surround_encoder_create FFmpeg::libopus ${system})
 endfunction()
 
+function(_ffmpeg_dependency_libmp3lame)
+    ffmpeg_enabled(asm asm)
+    set(version "3.100")
+    _ffmpeg_dependency_build(libmp3lame
+        DOWNLOAD_URL "https://downloads.sourceforge.net/project/lame/lame/${version}/lame-${version}.tar.gz"
+        DOWNLOAD_HASH "ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e"
+        BUILDSYSTEM_SUFFIX "lame-${version}/"
+        ARGS "-DENABLE_ASM=${asm}"
+    )
+    _ffmpeg_dependency_target(libmp3lame mp3lame)
+    _ffmpeg_dependency_system(system)
+    ffmpeg_check_lib(libmp3lame lame/lame.h lame_set_VBR_quality FFmpeg::libmp3lame ${system})
+endfunction()
+
 function(_ffmpeg_dependency_libsvtav1)
     ffmpeg_enabled(asm asm)
     if(FFMPEG_ARCH STREQUAL "x86")
