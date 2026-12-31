@@ -1,6 +1,6 @@
 # Building FFmpeg with CMake
 
-An alternative to `configure` and `make` that builds natively on every platform, without a POSIX shell. All of the libraries and the programs `ffmpeg`, `ffprobe` and `ffplay` are available. External libraries for codecs, such as zlib, are not supported yet, so the codecs that need one (PNG, among others) are not built.
+An alternative to `configure` and `make` that builds natively on every platform, without a POSIX shell. All of the libraries and the programs `ffmpeg`, `ffprobe` and `ffplay` are available. External libraries are built from source as well, but only a few are supported so far. All of them are off by default, see [below](#external-libraries).
 
 ```sh
 cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Release
@@ -39,6 +39,7 @@ Features are controlled with `ENABLE_<NAME>` and `DISABLE_<NAME>`, using the nam
 | `ENABLE_FFMPEG`, `ENABLE_FFPROBE`, `DISABLE_...` | on, off as a subproject | Build `ffmpeg` and `ffprobe`. |
 | `ENABLE_FFPLAY`, `ENABLE_SDL2` | off | Build `ffplay` and the SDL output device. Either of them downloads SDL2 and builds it as a static library. |
 | `ENABLE_VULKAN` | off | Vulkan hardware acceleration, downloads the headers. |
+| `ENABLE_ZLIB`, `ENABLE_BZLIB`, `ENABLE_LZMA` | off | External libraries, see below. PNG needs `ENABLE_ZLIB`. |
 | `FFMPEG_TESTS` | on, off as a subproject | Test programs and FATE. |
 | `FFMPEG_SEPARATE_DEBUG` | off | Move the debug information of the shared libraries and programs to files of their own, and install these too. See below. |
 | `FFMPEG_FRAMEWORKS` | off | Build the shared libraries as frameworks on macOS. |
@@ -64,7 +65,21 @@ Not supported yet:
 - The Vulkan codecs and filters, which need a shader compiler. Also the filters for OpenCL, CUDA and Metal.
 - The `gfxcapture` filter, which would need a C++ runtime. `ddagrab` is available to capture the screen on Windows.
 
-External libraries are downloaded with [ExternalContent](https://github.com/Xaymar/cmake-externalcontent), and only if they are enabled.
+### External libraries
+
+These are downloaded with [ExternalContent](https://github.com/Xaymar/cmake-externalcontent) when they are enabled, and built with CMake and the same compiler as FFmpeg. Nothing has to be installed for this, and libraries of the system are not used.
+
+| Option | Library | Used for |
+| ------ | ------- | -------- |
+| `ENABLE_ZLIB` | zlib 1.4 | PNG, APNG, EXR, Flash Screen Video and other codecs, compressed headers in MOV and Matroska, compressed HTTP |
+| `ENABLE_BZLIB` | bzip2 1.0.8 | Compressed tracks in Matroska |
+| `ENABLE_LZMA` | xz 5.8.5 | Compressed TIFF images |
+| `ENABLE_SDL2` | SDL 2.32.10 | `ffplay` and the SDL output device |
+| `ENABLE_VULKAN` | Vulkan headers 1.4.372 | Vulkan hardware acceleration |
+
+They are always static libraries, which become a part of the shared libraries of FFmpeg. The static libraries of FFmpeg need them to link a program, so they are installed to `lib/ffmpeg`, where both `find_package(FFmpeg)` and pkg-config find them.
+
+To add another one, write a function `_ffmpeg_dependency_<name>()` in `FFmpegDependencies.cmake`, using the name from `configure`. A library that has no build system for CMake needs a `CMakeLists.txt` in `cmake/dependencies/<name>`.
 
 SDL2 loads the libraries for windows and sound when it is used, but needs their headers to be built. On Debian and Ubuntu, these are `libx11-dev libxext-dev libxcursor-dev libxi-dev libxrandr-dev libxss-dev libxkbcommon-dev libwayland-dev wayland-protocols libdecor-0-dev libegl-dev libasound2-dev libpulse-dev`. Whatever is missing is left out, with a warning if nothing is left.
 
@@ -112,7 +127,7 @@ Everything that changes often upstream is read from the existing files, instead 
 | `FFmpegState.cmake` | Reads the lists of features and components and the dependencies between them from `configure` and the sources, and resolves them the same way. |
 | `FFmpegConfigure.cmake` | Checks the system and the toolchain. This is the part that mirrors `configure` by hand, with the same names and order. |
 | `FFmpegChecks.cmake` | The individual kinds of checks. Failed ones are logged to `CMakeFiles/FFmpegChecks/failed.log`. |
-| `FFmpegDependencies.cmake` | External libraries. |
+| `FFmpegDependencies.cmake` | External libraries, with build files in `dependencies` for those that have none for CMake. |
 | `FFmpegConfigHeaders.cmake` | Writes `config.h`, `config_components.h`, their assembly variants, the lists of components, `avconfig.h` and `ffversion.h`. |
 | `FFmpegMakefile.cmake` | Reads the object files, headers and test programs from the Makefiles. |
 | `FFmpegFate.cmake` | Evaluates `tests/Makefile` and `tests/fate/*.mak`, to get the commands of the tests and the rules for the files that they need. |
