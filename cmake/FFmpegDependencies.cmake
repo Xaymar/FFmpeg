@@ -109,7 +109,8 @@ endfunction()
 
 # _ffmpeg_dependency_build(<name> [ARGS <arg>...] <source>...)
 # Downloads, builds and installs a library with CMake, <source> is passed on to
-# ExternalContent. Sets <name>_INSTALL_PATH.
+# ExternalContent. Projects without a build system for CMake use the one in
+# cmake/dependencies/<name>. Sets <name>_INSTALL_PATH.
 function(_ffmpeg_dependency_build NAME)
     cmake_parse_arguments(PARSE_ARGV 1 ARG "" "DOWNLOAD_HASH" "ARGS")
     _ffmpeg_load_externalcontent()
@@ -124,6 +125,15 @@ function(_ffmpeg_dependency_build NAME)
         list(APPEND source DOWNLOAD_HASH "SHA256\\;${ARG_DOWNLOAD_HASH}")
     endif()
 
+    set(directory "${FFMPEG_SOURCE_DIR}/cmake/dependencies/${NAME}")
+    if(EXISTS "${directory}/CMakeLists.txt")
+        ExternalContent(NAME "${NAME}-source" ${source} SKIP_CONFIGURE SKIP_BUILD SKIP_INSTALL)
+        # Builds it again if the file changes.
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${directory}/CMakeLists.txt")
+        file(SHA256 "${directory}/CMakeLists.txt" hash)
+        list(APPEND args "-DSOURCE_DIR=${${NAME}-source_SOURCE_PATH}" "-DBUILD_FILE_HASH=${hash}")
+        set(source SKIP_DOWNLOAD SOURCE_PATH "${directory}")
+    endif()
     ExternalContent(
         NAME "${NAME}"
         ${source}
@@ -186,6 +196,15 @@ function(_ffmpeg_dependency_zlib)
     ffmpeg_check_run(zlib_gzip "#include <zlib.h>\nint main(void) { return (zlibCompileFlags() & (1 << 17)) != 0; }" LIBRARIES FFmpeg::zlib)
     list(APPEND FFMPEG_DEFINITIONS ZLIB_CONST)
     set(FFMPEG_DEFINITIONS "${FFMPEG_DEFINITIONS}" PARENT_SCOPE)
+endfunction()
+
+function(_ffmpeg_dependency_bzlib)
+    _ffmpeg_dependency_build(bzlib
+        GIT_URL "https://gitlab.com/bzip2/bzip2.git"
+        GIT_REF "bzip2-1.0.8"
+    )
+    _ffmpeg_dependency_target(bzlib bz2)
+    ffmpeg_check_lib(bzlib bzlib.h BZ2_bzlibVersion FFmpeg::bzlib)
 endfunction()
 
 # Only used by ffplay, so this is always a static library.
