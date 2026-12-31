@@ -100,6 +100,8 @@ function(_ffmpeg_dependency_cmake_args OUT)
         "-DCMAKE_INSTALL_LIBDIR=lib"
         # So that the debug information ends up in that of the program.
         "-DCMAKE_POLICY_DEFAULT_CMP0141=NEW"
+        # Needed to select the C runtime.
+        "-DCMAKE_POLICY_DEFAULT_CMP0091=NEW"
         "-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>"
     )
     if(MSVC)
@@ -424,6 +426,36 @@ function(_ffmpeg_dependency_libsvtav1)
     _ffmpeg_dependency_target(libsvtav1 SvtAv1Enc INCLUDE svt-av1)
     _ffmpeg_dependency_system(system)
     ffmpeg_check_lib(libsvtav1 EbSvtAv1Enc.h svt_av1_enc_init_handle FFmpeg::libsvtav1 ${system})
+endfunction()
+
+function(_ffmpeg_dependency_libvorbis)
+    _ffmpeg_dependency_build(libogg
+        GIT_URL "https://github.com/xiph/ogg.git"
+        GIT_REF "v1.3.6"
+        ARGS
+            -DBUILD_SHARED_LIBS=OFF
+            -DBUILD_TESTING=OFF
+            -DINSTALL_DOCS=OFF
+    )
+    _ffmpeg_dependency_target(libogg ogg)
+    get_target_property(ogg FFmpeg::libogg IMPORTED_LOCATION)
+    _ffmpeg_dependency_build(libvorbis
+        GIT_URL "https://github.com/xiph/vorbis.git"
+        GIT_REF "v1.3.7"
+        ARGS
+            -DBUILD_SHARED_LIBS=OFF
+            # It is for versions of CMake that current ones do not support.
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+            "-DOGG_INCLUDE_DIR=${libogg_INSTALL_PATH}/include"
+            "-DOGG_LIBRARY=${ogg}"
+    )
+    set(libvorbisenc_INSTALL_PATH "${libvorbis_INSTALL_PATH}")
+    _ffmpeg_dependency_target(libvorbis vorbis)
+    _ffmpeg_dependency_target(libvorbisenc vorbisenc)
+    _ffmpeg_dependency_system(system)
+    ffmpeg_check_lib(libvorbis vorbis/codec.h vorbis_info_init FFmpeg::libvorbis FFmpeg::libogg ${system})
+    ffmpeg_check_lib(libvorbisenc vorbis/vorbisenc.h vorbis_encode_init
+        FFmpeg::libvorbisenc FFmpeg::libvorbis FFmpeg::libogg ${system})
 endfunction()
 
 function(_ffmpeg_dependency_libx264)
