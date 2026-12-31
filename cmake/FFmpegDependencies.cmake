@@ -324,6 +324,23 @@ function(_ffmpeg_dependency_system OUT)
     set(${OUT} "${result}" PARENT_SCOPE)
 endfunction()
 
+# Libraries written in C++ need its runtime, but FFmpeg is linked as C. Sets <out>
+# to the possible names, of which the first one that works should be used.
+function(_ffmpeg_dependency_cxx_runtimes OUT)
+    if(MSVC)
+        # The object files refer to it, so nothing has to be added.
+        set(names "kernel32")
+    elseif(APPLE)
+        set(names "c++")
+    elseif(MINGW)
+        # Static, so that the programs do not need more files.
+        set(names "-l:libc++.a -l:libunwind.a")
+    else()
+        set(names "stdc++" "c++")
+    endif()
+    set(${OUT} "${names}" PARENT_SCOPE)
+endfunction()
+
 function(_ffmpeg_dependency_libdav1d)
     ffmpeg_enabled(asm asm)
     if(FFMPEG_ARCH STREQUAL "x86")
@@ -416,6 +433,30 @@ function(_ffmpeg_dependency_libx264)
     ffmpeg_check_condition(libx264_interlaced_420_8bit "stdint.h;x264.h"
         "X264_INTERLACED && (X264_BIT_DEPTH == 0 || X264_BIT_DEPTH == 8) && (X264_CHROMA_FORMAT == 0 || X264_CHROMA_FORMAT == X264_CSP_I420)"
         OPTIONS "-I${include}")
+endfunction()
+
+function(_ffmpeg_dependency_libx265)
+    ffmpeg_enabled(asm asm)
+    if(FFMPEG_ARCH STREQUAL "x86")
+        ffmpeg_enabled(asm x86asm)
+    endif()
+    set(version "4.2")
+    _ffmpeg_dependency_build(libx265
+        GIT_URL "https://bitbucket.org/multicoreware/x265_git.git"
+        GIT_REF "${version}"
+        BUILDSYSTEM_SUFFIX "source/"
+        ARGS "-DENABLE_ASM=${asm}" "-DVERSION=${version}"
+    )
+    _ffmpeg_dependency_target(libx265 x265)
+    _ffmpeg_dependency_system(system)
+    _ffmpeg_dependency_cxx_runtimes(runtimes)
+    foreach(runtime IN LISTS runtimes)
+        ffmpeg_check_lib(libx265 x265.h x265_api_get FFmpeg::libx265 ${runtime} ${system})
+        ffmpeg_enabled(found libx265)
+        if(found)
+            break()
+        endif()
+    endforeach()
 endfunction()
 
 # Only used by ffplay, so this is always a static library.
