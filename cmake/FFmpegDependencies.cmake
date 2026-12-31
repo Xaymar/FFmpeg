@@ -62,6 +62,30 @@ function(_ffmpeg_dependency_vulkan)
     set(FFMPEG_INCLUDE_DIRECTORIES "${FFMPEG_INCLUDE_DIRECTORIES}" PARENT_SCOPE)
 endfunction()
 
+# Finds the compiler for C++ that belongs to the one for C, which has to be the
+# same kind. FFmpeg itself does not use C++, but some of the libraries do.
+function(_ffmpeg_dependency_cxx_compiler OUT)
+    set(compiler "${CMAKE_CXX_COMPILER}")
+    if(NOT compiler AND MSVC)
+        # cl and clang-cl are used for both.
+        set(compiler "${CMAKE_C_COMPILER}")
+    elseif(NOT compiler)
+        get_filename_component(directory "${CMAKE_C_COMPILER}" DIRECTORY)
+        get_filename_component(name "${CMAKE_C_COMPILER}" NAME)
+        # Includes names like aarch64-linux-gnu-gcc-14 and clang-22.exe.
+        if(name MATCHES "^(.*-)?(clang|gcc|cc)(-[0-9.]+)?(\\.exe)?$")
+            set(cxx_clang "clang++")
+            set(cxx_gcc "g++")
+            set(cxx_cc "c++")
+            set(name "${CMAKE_MATCH_1}${cxx_${CMAKE_MATCH_2}}${CMAKE_MATCH_3}${CMAKE_MATCH_4}")
+            if(EXISTS "${directory}/${name}")
+                set(compiler "${directory}/${name}")
+            endif()
+        endif()
+    endif()
+    set(${OUT} "${compiler}" PARENT_SCOPE)
+endfunction()
+
 # Describes the toolchain to other projects that are built with CMake. Sets
 # <out> to the arguments to configure, and <out>_CONFIG to the type of the build.
 function(_ffmpeg_dependency_cmake_args OUT)
@@ -78,6 +102,11 @@ function(_ffmpeg_dependency_cmake_args OUT)
         "-DCMAKE_POLICY_DEFAULT_CMP0141=NEW"
         "-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>"
     )
+    if(MSVC)
+        # CMake does not know how to select this for clang-cl as the assembler
+        # for arm64, and fails.
+        list(APPEND args "-DCMAKE_ASM_COMPILE_OPTIONS_MSVC_DEBUG_INFORMATION_FORMAT_Embedded=")
+    endif()
     if(CMAKE_GENERATOR_PLATFORM)
         list(APPEND args -A "${CMAKE_GENERATOR_PLATFORM}")
     endif()
@@ -86,9 +115,21 @@ function(_ffmpeg_dependency_cmake_args OUT)
     endif()
     if(NOT CMAKE_GENERATOR MATCHES "Visual Studio|Xcode")
         list(APPEND args "-DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}")
+        _ffmpeg_dependency_cxx_compiler(cxx)
+        if(cxx)
+            list(APPEND args "-DCMAKE_CXX_COMPILER=${cxx}")
+        endif()
     endif()
+    # Those for C select the architecture, for example.
+    foreach(name IN ITEMS COMPILER_TARGET FLAGS)
+        if(NOT DEFINED CMAKE_CXX_${name})
+            set(CMAKE_CXX_${name} "${CMAKE_C_${name}}")
+        endif()
+    endforeach()
     foreach(name IN ITEMS
-        CMAKE_C_COMPILER_TARGET CMAKE_C_FLAGS CMAKE_MAKE_PROGRAM
+        CMAKE_ASM_COMPILER CMAKE_ASM_FLAGS CMAKE_ASM_NASM_COMPILER
+        CMAKE_C_COMPILER_TARGET CMAKE_C_FLAGS CMAKE_CXX_COMPILER_TARGET
+        CMAKE_CXX_FLAGS CMAKE_MAKE_PROGRAM
         CMAKE_MSVC_RUNTIME_LIBRARY CMAKE_OSX_ARCHITECTURES
         CMAKE_OSX_DEPLOYMENT_TARGET CMAKE_OSX_SYSROOT CMAKE_RC_COMPILER
         CMAKE_SYSROOT CMAKE_TOOLCHAIN_FILE
@@ -144,17 +185,19 @@ function(_ffmpeg_dependency_build NAME)
     set(${NAME}_INSTALL_PATH "${${NAME}_INSTALL_PATH}" PARENT_SCOPE)
 endfunction()
 
-# _ffmpeg_dependency_target(<name> <file name>... [DEFINITIONS <definition>...])
+# _ffmpeg_dependency_target(<name> <file name>... [INCLUDE <directory>]
+#                           [DEFINITIONS <definition>...])
 # Creates the target FFmpeg::<name> for a static library that was built with
 # _ffmpeg_dependency_build(), and installs it along with those of FFmpeg.
 macro(_ffmpeg_dependency_target NAME)
     _ffmpeg_dependency_add_target(${NAME} ${ARGN})
-    list(APPEND FFMPEG_INCLUDE_DIRECTORIES "${${NAME}_INSTALL_PATH}/include")
+    get_target_property(_ffmpeg_include FFmpeg::${NAME} INTERFACE_INCLUDE_DIRECTORIES)
+    list(APPEND FFMPEG_INCLUDE_DIRECTORIES "${_ffmpeg_include}")
     set(FFMPEG_INCLUDE_DIRECTORIES "${FFMPEG_INCLUDE_DIRECTORIES}" PARENT_SCOPE)
 endmacro()
 
 function(_ffmpeg_dependency_add_target NAME)
-    cmake_parse_arguments(PARSE_ARGV 1 ARG "" "" "DEFINITIONS")
+    cmake_parse_arguments(PARSE_ARGV 1 ARG "" "INCLUDE" "DEFINITIONS")
     set(names ${ARG_UNPARSED_ARGUMENTS})
     if(CMAKE_BUILD_TYPE STREQUAL "Debug")
         # Some projects add a suffix. Do not use the file of another build type.
@@ -165,10 +208,14 @@ function(_ffmpeg_dependency_add_target NAME)
     if(NOT file)
         message(FATAL_ERROR "${NAME} could not be built, see above.")
     endif()
+    set(include "${${NAME}_INSTALL_PATH}/include")
+    if(ARG_INCLUDE)
+        string(APPEND include "/${ARG_INCLUDE}")
+    endif()
     add_library(FFmpeg::${NAME} STATIC IMPORTED GLOBAL)
     set_target_properties(FFmpeg::${NAME} PROPERTIES
         IMPORTED_LOCATION "${file}"
-        INTERFACE_INCLUDE_DIRECTORIES "${${NAME}_INSTALL_PATH}/include"
+        INTERFACE_INCLUDE_DIRECTORIES "${include}"
         INTERFACE_COMPILE_DEFINITIONS "${ARG_DEFINITIONS}"
     )
     # Only needed to link to the static libraries. Has a directory of its own, as
@@ -229,6 +276,90 @@ function(_ffmpeg_dependency_lzma)
     )
     _ffmpeg_dependency_target(lzma lzma DEFINITIONS LZMA_API_STATIC)
     ffmpeg_check_lib(lzma lzma.h lzma_version_number FFmpeg::lzma)
+endfunction()
+
+# Libraries of the system that most of the others need.
+function(_ffmpeg_dependency_system OUT)
+    set(result "")
+    if(NOT WIN32)
+        if(NOT APPLE)
+            list(APPEND result m)
+        endif()
+        find_package(Threads REQUIRED)
+        list(APPEND result Threads::Threads)
+    endif()
+    set(${OUT} "${result}" PARENT_SCOPE)
+endfunction()
+
+function(_ffmpeg_dependency_libdav1d)
+    ffmpeg_enabled(asm asm)
+    if(FFMPEG_ARCH STREQUAL "x86")
+        ffmpeg_enabled(asm x86asm)
+    endif()
+    _ffmpeg_dependency_build(libdav1d
+        GIT_URL "https://github.com/videolan/dav1d.git"
+        GIT_REF "1.6.0"
+        ARGS "-DENABLE_ASM=${asm}"
+    )
+    _ffmpeg_dependency_target(libdav1d dav1d)
+    _ffmpeg_dependency_system(system)
+    ffmpeg_check_lib(libdav1d dav1d/dav1d.h dav1d_version FFmpeg::libdav1d ${system})
+endfunction()
+
+function(_ffmpeg_dependency_libopus)
+    ffmpeg_disabled(no_asm asm)
+    set(args "-DOPUS_DISABLE_INTRINSICS=${no_asm}")
+    if(WIN32 AND FFMPEG_ARCH STREQUAL "aarch64" AND NOT no_asm)
+        # It can only detect NEON for 32-bit ARM there. This is always available
+        # with 64 bit, so use the same definitions as its configure script does
+        # without the detection.
+        list(APPEND args
+            -DOPUS_MAY_HAVE_NEON=OFF
+            -DOPUS_PRESUME_NEON=ON
+            "-DCMAKE_C_FLAGS=${CMAKE_C_FLAGS} -DOPUS_ARM_MAY_HAVE_NEON_INTR"
+        )
+    endif()
+    _ffmpeg_dependency_build(libopus
+        GIT_URL "https://github.com/xiph/opus.git"
+        GIT_REF "v1.6.1"
+        ARGS ${args}
+    )
+    _ffmpeg_dependency_target(libopus opus INCLUDE opus)
+    _ffmpeg_dependency_system(system)
+    ffmpeg_check_lib(libopus opus_multistream.h opus_multistream_surround_encoder_create FFmpeg::libopus ${system})
+endfunction()
+
+function(_ffmpeg_dependency_libsvtav1)
+    ffmpeg_enabled(asm asm)
+    if(FFMPEG_ARCH STREQUAL "x86")
+        ffmpeg_enabled(asm x86asm)
+    endif()
+    set(c_only ON)
+    # cl can not compile the code for NEON, which is written for GCC and Clang.
+    if(asm AND NOT (FFMPEG_ARCH STREQUAL "aarch64" AND CMAKE_C_COMPILER_ID STREQUAL "MSVC"))
+        set(c_only OFF)
+    endif()
+    set(args "-DCOMPILE_C_ONLY=${c_only}")
+    if(NOT c_only AND FFMPEG_ARCH STREQUAL "aarch64" AND MSVC)
+        # It adds options that clang-cl ignores with a warning, which makes the
+        # checks for the extensions fail. One of them is needed to get the same
+        # results as on x86-64.
+        list(APPEND args "-DCMAKE_C_FLAGS=${CMAKE_C_FLAGS} -Wno-unknown-argument /clang:-ffp-contract=off")
+    endif()
+    _ffmpeg_dependency_build(libsvtav1
+        GIT_URL "https://gitlab.com/AOMediaCodec/SVT-AV1.git"
+        GIT_REF "v4.3.0"
+        ARGS
+            -DBUILD_APPS=OFF
+            -DBUILD_SHARED_LIBS=OFF
+            -DBUILD_TESTING=OFF
+            ${args}
+            # Only the same compiler could use the library otherwise.
+            -DSVT_AV1_LTO=OFF
+    )
+    _ffmpeg_dependency_target(libsvtav1 SvtAv1Enc INCLUDE svt-av1)
+    _ffmpeg_dependency_system(system)
+    ffmpeg_check_lib(libsvtav1 EbSvtAv1Enc.h svt_av1_enc_init_handle FFmpeg::libsvtav1 ${system})
 endfunction()
 
 # Only used by ffplay, so this is always a static library.

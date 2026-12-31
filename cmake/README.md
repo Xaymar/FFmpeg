@@ -39,7 +39,7 @@ Features are controlled with `ENABLE_<NAME>` and `DISABLE_<NAME>`, using the nam
 | `ENABLE_FFMPEG`, `ENABLE_FFPROBE`, `DISABLE_...` | on, off as a subproject | Build `ffmpeg` and `ffprobe`. |
 | `ENABLE_FFPLAY`, `ENABLE_SDL2` | off | Build `ffplay` and the SDL output device. Either of them downloads SDL2 and builds it as a static library. |
 | `ENABLE_VULKAN` | off | Vulkan hardware acceleration, downloads the headers. |
-| `ENABLE_ZLIB`, `ENABLE_BZLIB`, `ENABLE_LZMA` | off | External libraries, see below. PNG needs `ENABLE_ZLIB`. |
+| `ENABLE_ZLIB`, `ENABLE_LIBOPUS`, ... | off | External libraries, see below. PNG needs `ENABLE_ZLIB`. |
 | `FFMPEG_TESTS` | on, off as a subproject | Test programs and FATE. |
 | `FFMPEG_SEPARATE_DEBUG` | off | Move the debug information of the shared libraries and programs to files of their own, and install these too. See below. |
 | `FFMPEG_FRAMEWORKS` | off | Build the shared libraries as frameworks on macOS. |
@@ -74,10 +74,15 @@ These are downloaded with [ExternalContent](https://github.com/Xaymar/cmake-exte
 | `ENABLE_ZLIB` | zlib 1.4 | PNG, APNG, EXR, Flash Screen Video and other codecs, compressed headers in MOV and Matroska, compressed HTTP |
 | `ENABLE_BZLIB` | bzip2 1.0.8 | Compressed tracks in Matroska |
 | `ENABLE_LZMA` | xz 5.8.5 | Compressed TIFF images |
+| `ENABLE_LIBDAV1D` | dav1d 1.6.0 | Decoding AV1 |
+| `ENABLE_LIBOPUS` | Opus 1.6.1 | Encoding and decoding Opus |
+| `ENABLE_LIBSVTAV1` | SVT-AV1 4.3.0 | Encoding AV1 |
 | `ENABLE_SDL2` | SDL 2.32.10 | `ffplay` and the SDL output device |
 | `ENABLE_VULKAN` | Vulkan headers 1.4.372 | Vulkan hardware acceleration |
 
 They are always static libraries, which become a part of the shared libraries of FFmpeg. The static libraries of FFmpeg need them to link a program, so they are installed to `lib/ffmpeg`, where both `find_package(FFmpeg)` and pkg-config find them.
+
+SVT-AV1 has no assembly when it is built with `cl` for arm64, which can not compile it, and so it is a lot slower. `clang-cl` can.
 
 To add another one, write a function `_ffmpeg_dependency_<name>()` in `FFmpegDependencies.cmake`, using the name from `configure`. A library that has no build system for CMake needs a `CMakeLists.txt` in `cmake/dependencies/<name>`.
 
