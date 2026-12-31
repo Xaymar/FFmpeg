@@ -148,6 +148,27 @@ function(_ffmpeg_dependency_cmake_args OUT)
     set(${OUT}_CONFIG "${type}" PARENT_SCOPE)
 endfunction()
 
+# CMake forgets all options when the compiler of a build directory changes, so
+# start again with a new one.
+function(_ffmpeg_dependency_check_compiler NAME)
+    set(directory "${CMAKE_BINARY_DIR}/ExternalContentFiles/${NAME}.bin")
+    if(NOT EXISTS "${directory}/CMakeCache.txt")
+        return()
+    endif()
+    foreach(language IN ITEMS C CXX)
+        file(STRINGS "${directory}/CMakeCache.txt" old REGEX "^CMAKE_${language}_COMPILER:")
+        string(REGEX REPLACE "^[^=]*=" "" old "${old}")
+        set(new "${ARGN}")
+        list(FILTER new INCLUDE REGEX "^-DCMAKE_${language}_COMPILER=")
+        string(REGEX REPLACE "^[^=]*=" "" new "${new}")
+        if(old AND new AND NOT old STREQUAL new)
+            message(STATUS "The compiler changed, building ${NAME} again.")
+            file(REMOVE_RECURSE "${directory}")
+            return()
+        endif()
+    endforeach()
+endfunction()
+
 # _ffmpeg_dependency_build(<name> [ARGS <arg>...] <source>...)
 # Downloads, builds and installs a library with CMake, <source> is passed on to
 # ExternalContent. Projects without a build system for CMake use the one in
@@ -156,6 +177,7 @@ function(_ffmpeg_dependency_build NAME)
     cmake_parse_arguments(PARSE_ARGV 1 ARG "" "BUILDSYSTEM_SUFFIX;DOWNLOAD_HASH" "ARGS")
     _ffmpeg_load_externalcontent()
     _ffmpeg_dependency_cmake_args(args)
+    _ffmpeg_dependency_check_compiler(${NAME} ${args})
     list(APPEND args
         # The shared libraries of FFmpeg contain these.
         "-DCMAKE_POSITION_INDEPENDENT_CODE=ON"
@@ -400,6 +422,7 @@ endfunction()
 function(_ffmpeg_dependency_sdl2)
     _ffmpeg_load_externalcontent()
     _ffmpeg_dependency_cmake_args(args)
+    _ffmpeg_dependency_check_compiler(sdl2 ${args})
     set(version "2.32.10")
     ExternalContent(
         NAME "sdl2"
