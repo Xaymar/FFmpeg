@@ -100,6 +100,8 @@ function(_ffmpeg_dependency_cmake_args OUT)
         "-DCMAKE_INSTALL_LIBDIR=lib"
         # So that the debug information ends up in that of the program.
         "-DCMAKE_POLICY_DEFAULT_CMP0141=NEW"
+        # Needed to select the C runtime.
+        "-DCMAKE_POLICY_DEFAULT_CMP0091=NEW"
         "-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>"
     )
     if(MSVC)
@@ -169,6 +171,37 @@ function(_ffmpeg_dependency_check_compiler NAME)
     endforeach()
 endfunction()
 
+# Tries to download the source code a few times, as one of the many servers may
+# not respond. ExternalContent continues with what this downloaded, and reports
+# the error if it still failed.
+function(_ffmpeg_dependency_download NAME)
+    cmake_parse_arguments(PARSE_ARGV 1 ARG "" "GIT_URL;GIT_REF;DOWNLOAD_URL;DOWNLOAD_HASH" "")
+    set(directory "${CMAKE_BINARY_DIR}/ExternalContentFiles")
+    if(EXISTS "${directory}/${NAME}.src")
+        return()
+    endif()
+    foreach(delay IN ITEMS 5 20)
+        if(ARG_GIT_URL)
+            ExternalContent(NAME "${NAME}" GIT_URL "${ARG_GIT_URL}" GIT_REF "${ARG_GIT_REF}"
+                SKIP_CONFIGURE SKIP_BUILD SKIP_INSTALL
+            )
+            if(EXISTS "${directory}/${NAME}.src/.git")
+                return()
+            endif()
+        else()
+            get_filename_component(file "${ARG_DOWNLOAD_URL}" NAME)
+            set(file "${directory}/${NAME}.tmp/${file}")
+            file(DOWNLOAD "${ARG_DOWNLOAD_URL}" "${file}" STATUS status)
+            if(status MATCHES "^0;")
+                return()
+            endif()
+            file(REMOVE "${file}")
+        endif()
+        message(STATUS "${NAME} could not be downloaded, trying again in ${delay} seconds.")
+        execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep ${delay})
+    endforeach()
+endfunction()
+
 # _ffmpeg_dependency_build(<name> [ARGS <arg>...] <source>...)
 # Downloads, builds and installs a library with CMake, <source> is passed on to
 # ExternalContent. Projects without a build system for CMake use the one in
@@ -192,6 +225,7 @@ function(_ffmpeg_dependency_build NAME)
     set(subdirectory "${ARG_BUILDSYSTEM_SUFFIX}")
     set(directory "${FFMPEG_SOURCE_DIR}/cmake/dependencies/${NAME}")
     if(EXISTS "${directory}/CMakeLists.txt")
+        _ffmpeg_dependency_download("${NAME}-source" ${source})
         ExternalContent(NAME "${NAME}-source" ${source} SKIP_CONFIGURE SKIP_BUILD SKIP_INSTALL)
         # Builds it again if one of the files changes.
         set(hash "")
@@ -206,6 +240,8 @@ function(_ffmpeg_dependency_build NAME)
         list(APPEND args "-DSOURCE_DIR=${${NAME}-source_SOURCE_PATH}${suffix}" "-DBUILD_FILE_HASH=${hash}")
         set(source SKIP_DOWNLOAD SOURCE_PATH "${directory}")
         set(subdirectory "")
+    else()
+        _ffmpeg_dependency_download("${NAME}" ${source})
     endif()
     ExternalContent(
         NAME "${NAME}"
@@ -379,6 +415,20 @@ function(_ffmpeg_dependency_libopus)
     ffmpeg_check_lib(libopus opus_multistream.h opus_multistream_surround_encoder_create FFmpeg::libopus ${system})
 endfunction()
 
+function(_ffmpeg_dependency_libmp3lame)
+    ffmpeg_enabled(asm asm)
+    set(version "3.100")
+    _ffmpeg_dependency_build(libmp3lame
+        DOWNLOAD_URL "https://downloads.sourceforge.net/project/lame/lame/${version}/lame-${version}.tar.gz"
+        DOWNLOAD_HASH "ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e"
+        BUILDSYSTEM_SUFFIX "lame-${version}/"
+        ARGS "-DENABLE_ASM=${asm}"
+    )
+    _ffmpeg_dependency_target(libmp3lame mp3lame)
+    _ffmpeg_dependency_system(system)
+    ffmpeg_check_lib(libmp3lame lame/lame.h lame_set_VBR_quality FFmpeg::libmp3lame ${system})
+endfunction()
+
 function(_ffmpeg_dependency_libsvtav1)
     ffmpeg_enabled(asm asm)
     if(FFMPEG_ARCH STREQUAL "x86")
@@ -410,6 +460,58 @@ function(_ffmpeg_dependency_libsvtav1)
     _ffmpeg_dependency_target(libsvtav1 SvtAv1Enc INCLUDE svt-av1)
     _ffmpeg_dependency_system(system)
     ffmpeg_check_lib(libsvtav1 EbSvtAv1Enc.h svt_av1_enc_init_handle FFmpeg::libsvtav1 ${system})
+endfunction()
+
+function(_ffmpeg_dependency_libvorbis)
+    _ffmpeg_dependency_build(libogg
+        GIT_URL "https://github.com/xiph/ogg.git"
+        GIT_REF "v1.3.6"
+        ARGS
+            -DBUILD_SHARED_LIBS=OFF
+            -DBUILD_TESTING=OFF
+            -DINSTALL_DOCS=OFF
+    )
+    _ffmpeg_dependency_target(libogg ogg)
+    get_target_property(ogg FFmpeg::libogg IMPORTED_LOCATION)
+    _ffmpeg_dependency_build(libvorbis
+        GIT_URL "https://github.com/xiph/vorbis.git"
+        GIT_REF "v1.3.7"
+        ARGS
+            -DBUILD_SHARED_LIBS=OFF
+            # It is for versions of CMake that current ones do not support.
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+            "-DOGG_INCLUDE_DIR=${libogg_INSTALL_PATH}/include"
+            "-DOGG_LIBRARY=${ogg}"
+    )
+    set(libvorbisenc_INSTALL_PATH "${libvorbis_INSTALL_PATH}")
+    _ffmpeg_dependency_target(libvorbis vorbis)
+    _ffmpeg_dependency_target(libvorbisenc vorbisenc)
+    _ffmpeg_dependency_system(system)
+    ffmpeg_check_lib(libvorbis vorbis/codec.h vorbis_info_init FFmpeg::libvorbis FFmpeg::libogg ${system})
+    ffmpeg_check_lib(libvorbisenc vorbis/vorbisenc.h vorbis_encode_init
+        FFmpeg::libvorbisenc FFmpeg::libvorbis FFmpeg::libogg ${system})
+endfunction()
+
+function(_ffmpeg_dependency_libwebp)
+    ffmpeg_enabled(asm asm)
+    _ffmpeg_dependency_build(libwebp
+        GIT_URL "https://github.com/webmproject/libwebp.git"
+        GIT_REF "v1.6.0"
+        ARGS -DBUILD_SHARED_LIBS=OFF "-DWEBP_ENABLE_SIMD=${asm}"
+    )
+    set(libsharpyuv_INSTALL_PATH "${libwebp_INSTALL_PATH}")
+    set(libwebpmux_INSTALL_PATH "${libwebp_INSTALL_PATH}")
+    # The names depend on the compiler.
+    _ffmpeg_dependency_target(libsharpyuv sharpyuv libsharpyuv)
+    _ffmpeg_dependency_target(libwebp webp libwebp)
+    _ffmpeg_dependency_target(libwebpmux webpmux libwebpmux)
+    _ffmpeg_dependency_system(system)
+    set(libraries FFmpeg::libwebp FFmpeg::libsharpyuv ${system})
+    ffmpeg_check_lib(libwebp webp/encode.h WebPGetEncoderVersion ${libraries})
+    ffmpeg_enabled(anim libwebp_anim_encoder)
+    if(anim)
+        ffmpeg_check_lib(libwebp_anim_encoder webp/mux.h WebPAnimEncoderOptionsInit FFmpeg::libwebpmux ${libraries})
+    endif()
 endfunction()
 
 function(_ffmpeg_dependency_libx264)
